@@ -27,6 +27,10 @@ on:
       publish:
         type: boolean
         default: false
+      smoke-compose-file:
+        description: Optional trusted Compose smoke test file in caller repository
+        type: string
+        default: ""
 
     secrets:
       registry-token:
@@ -217,3 +221,45 @@ jobs:
             echo "- Tag: ${IMAGE_TAG}"
             echo "- Digest: ${IMAGE_NAME}@${digest}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke test with disposable Compose dependencies
+        if: ${{ inputs.smoke-compose-file != '' }}
+        shell: bash
+        env:
+          SMOKE_COMPOSE_FILE: ${{ inputs.smoke-compose-file }}
+          APP_IMAGE: ${{ steps.metadata.outputs.image-tag }}
+          HEALTH_PATH: ${{ inputs.health-path }}
+          CONTAINER_PORT: ${{ inputs.container-port }}
+        run: |
+          set -euo pipefail
+          [[ "$SMOKE_COMPOSE_FILE" != /* && "$SMOKE_COMPOSE_FILE" != *..* && -f "$SMOKE_COMPOSE_FILE" ]]
+          [[ "$HEALTH_PATH" == /* ]]
+          [[ "$CONTAINER_PORT" =~ ^[0-9]+$ ]]
+          docker image inspect "$APP_IMAGE" >/dev/null
+          compose=(docker compose -p "ci-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -f "$SMOKE_COMPOSE_FILE")
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            if [[ "$rc" -ne 0 ]]; then
+              "${compose[@]}" ps -a || true
+              "${compose[@]}" logs --tail 80 || true
+            fi
+            "${compose[@]}" down --volumes || true
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          "${compose[@]}" config --quiet
+          "${compose[@]}" up -d --no-build --wait --wait-timeout 120
+          app_id=$("${compose[@]}" ps -q app)
+          test -n "$app_id"
+          test "$(docker inspect --format '{{.Image}}' "$app_id")" = "$(docker image inspect --format '{{.Id}}' "$APP_IMAGE")"
+          test "$("${compose[@]}" exec -T app id -u | tr -d '\r')" != 0
+          address=$("${compose[@]}" port app "$CONTAINER_PORT")
+          [[ "$address" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+          for attempt in {1..30}; do
+            if curl -fsS --max-time 3 "http://${address}${HEALTH_PATH}" >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
