@@ -131,6 +131,7 @@ jobs:
           skip-setup-trivy: true
 
       - name: Docker runtime smoke test
+        if: ${{ inputs.smoke-compose-file == '' }}
         env:
           IMAGE_TAG: ${{ steps.metadata.outputs.image-tag }}
           CONTAINER_PORT: ${{ inputs.container-port }}
@@ -179,6 +180,54 @@ jobs:
           echo "Application failed the smoke test"
           exit 1
 
+      - name: Smoke test with disposable Compose dependencies
+        if: ${{ inputs.smoke-compose-file != '' }}
+        shell: bash
+        env:
+          SMOKE_COMPOSE_FILE: ${{ inputs.smoke-compose-file }}
+          APP_IMAGE: ${{ steps.metadata.outputs.image-tag }}
+          HEALTH_PATH: ${{ inputs.health-path }}
+          CONTAINER_PORT: ${{ inputs.container-port }}
+        run: |
+          set -euo pipefail
+          [[ "$SMOKE_COMPOSE_FILE" != /* && "$SMOKE_COMPOSE_FILE" != *..* && -f "$SMOKE_COMPOSE_FILE" ]]
+          [[ "$HEALTH_PATH" == /* ]]
+          [[ "$CONTAINER_PORT" =~ ^[0-9]+$ ]]
+          docker image inspect "$APP_IMAGE" >/dev/null
+          compose=(docker compose -p "ci-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -f "$SMOKE_COMPOSE_FILE")
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            if [[ "$rc" -ne 0 ]]; then
+              "${compose[@]}" ps -a || true
+              "${compose[@]}" logs --tail 80 || true
+            fi
+            "${compose[@]}" down --volumes || true
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          "${compose[@]}" config --quiet
+          "${compose[@]}" up -d --no-build --wait --wait-timeout 120
+          app_id=$("${compose[@]}" ps -q app)
+          test -n "$app_id"
+          test "$(docker inspect --format '{{.Image}}' "$app_id")" = "$(docker image inspect --format '{{.Id}}' "$APP_IMAGE")"
+          test "$("${compose[@]}" exec -T app id -u | tr -d '\r')" != 0
+          address=$("${compose[@]}" port app "$CONTAINER_PORT")
+          [[ "$address" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+          for attempt in {1..30}; do
+            if curl -fsS --max-time 3 "http://${address}${HEALTH_PATH}"; then
+              echo ""
+              echo "Compose HTTP smoke test passed"
+              echo "Image identity verification passed"
+              echo "Non-root verification passed"
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "Application failed the Compose smoke test"
+          exit 1
+
       - name: Upload security artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -221,45 +270,3 @@ jobs:
             echo "- Tag: ${IMAGE_TAG}"
             echo "- Digest: ${IMAGE_NAME}@${digest}"
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Smoke test with disposable Compose dependencies
-        if: ${{ inputs.smoke-compose-file != '' }}
-        shell: bash
-        env:
-          SMOKE_COMPOSE_FILE: ${{ inputs.smoke-compose-file }}
-          APP_IMAGE: ${{ steps.metadata.outputs.image-tag }}
-          HEALTH_PATH: ${{ inputs.health-path }}
-          CONTAINER_PORT: ${{ inputs.container-port }}
-        run: |
-          set -euo pipefail
-          [[ "$SMOKE_COMPOSE_FILE" != /* && "$SMOKE_COMPOSE_FILE" != *..* && -f "$SMOKE_COMPOSE_FILE" ]]
-          [[ "$HEALTH_PATH" == /* ]]
-          [[ "$CONTAINER_PORT" =~ ^[0-9]+$ ]]
-          docker image inspect "$APP_IMAGE" >/dev/null
-          compose=(docker compose -p "ci-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -f "$SMOKE_COMPOSE_FILE")
-          cleanup() {
-            rc=$?
-            trap - EXIT
-            if [[ "$rc" -ne 0 ]]; then
-              "${compose[@]}" ps -a || true
-              "${compose[@]}" logs --tail 80 || true
-            fi
-            "${compose[@]}" down --volumes || true
-            exit "$rc"
-          }
-          trap cleanup EXIT
-          "${compose[@]}" config --quiet
-          "${compose[@]}" up -d --no-build --wait --wait-timeout 120
-          app_id=$("${compose[@]}" ps -q app)
-          test -n "$app_id"
-          test "$(docker inspect --format '{{.Image}}' "$app_id")" = "$(docker image inspect --format '{{.Id}}' "$APP_IMAGE")"
-          test "$("${compose[@]}" exec -T app id -u | tr -d '\r')" != 0
-          address=$("${compose[@]}" port app "$CONTAINER_PORT")
-          [[ "$address" =~ ^127\.0\.0\.1:[0-9]+$ ]]
-          for attempt in {1..30}; do
-            if curl -fsS --max-time 3 "http://${address}${HEALTH_PATH}" >/dev/null; then
-              exit 0
-            fi
-            sleep 2
-          done
-          exit 1
