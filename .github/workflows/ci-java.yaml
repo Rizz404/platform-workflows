@@ -1,0 +1,34 @@
+name: Reusable Java CI
+on:
+  workflow_call:
+    inputs:
+      java-version:
+        type: string
+        required: true
+      working-directory:
+        type: string
+        default: "."
+permissions:
+  contents: read
+jobs:
+  java:
+    name: Java CI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java-version }}
+          cache: maven
+          cache-dependency-path: ${{ inputs.working-directory }}/pom.xml
+      - name: Build and test with Maven Wrapper
+        run: bash ./mvnw -B -ntp verify
+      - name: Check dependency metadata remains unchanged
+        run: git diff --exit-code -- pom.xml .mvn/wrapper/maven-wrapper.properties
