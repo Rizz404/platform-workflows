@@ -1,0 +1,28 @@
+name: Compose Regression
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regression-compose-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  container:
+    name: Compose Regression
+    uses: ./.github/workflows/container-build.yaml
+    with:
+      image-name: docker.io/rizz404/platform-regression
+      context: tests/fixtures/go-service
+      dockerfile: tests/fixtures/go-service/Dockerfile
+      container-port: 8080
+      health-path: /api/health
+      smoke-compose-file: tests/fixtures/go-service/compose.yaml
+      publish: false

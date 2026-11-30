@@ -1,0 +1,32 @@
+name: Language Regression
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regression-languages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node:
+    name: Node Regression
+    uses: ./.github/workflows/ci-node.yaml
+    with:
+      node-version: "26.13.1"
+      working-directory: tests/fixtures/node-app
+      run-lint: true
+      run-tests: true
+
+  java:
+    name: Java Regression
+    uses: ./.github/workflows/ci-java.yaml
+    with:
+      java-version: "25"
+      working-directory: tests/fixtures/java-app

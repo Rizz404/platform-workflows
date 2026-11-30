@@ -145,6 +145,8 @@ jobs:
 
           printf '%s\n' "$SMOKE_ENV" > "$env_file"
 
+          # Cleanup is invoked indirectly through the EXIT trap.
+          # shellcheck disable=SC2317
           cleanup() {
             docker logs "$container_name" 2>/dev/null || true
             docker rm -f -v "$container_name" 2>/dev/null || true
@@ -164,6 +166,7 @@ jobs:
           test -n "$host_port"
 
           for attempt in $(seq 1 30); do
+            echo "Smoke test attempt ${attempt}/30"
             if curl -fsS --max-time 3 "http://127.0.0.1:${host_port}${HEALTH_PATH}"; then
               echo "HTTP smoke test passed"
 
@@ -195,6 +198,8 @@ jobs:
           [[ "$CONTAINER_PORT" =~ ^[0-9]+$ ]]
           docker image inspect "$APP_IMAGE" >/dev/null
           compose=(docker compose -p "ci-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -f "$SMOKE_COMPOSE_FILE")
+          # Cleanup is invoked indirectly through the EXIT trap.
+          # shellcheck disable=SC2317
           cleanup() {
             rc=$?
             trap - EXIT
@@ -215,6 +220,7 @@ jobs:
           address=$("${compose[@]}" port app "$CONTAINER_PORT")
           [[ "$address" =~ ^127\.0\.0\.1:[0-9]+$ ]]
           for attempt in {1..30}; do
+            echo "Compose smoke test attempt ${attempt}/30"
             if curl -fsS --max-time 3 "http://${address}${HEALTH_PATH}"; then
               echo ""
               echo "Compose HTTP smoke test passed"
