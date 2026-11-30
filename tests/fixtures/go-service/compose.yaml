@@ -1,0 +1,22 @@
+services:
+  dependency:
+    image: "${APP_IMAGE:?APP_IMAGE is required}"
+    pull_policy: never
+    healthcheck:
+      test: [CMD, wget, -qO-, "http://127.0.0.1:8080/api/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  app:
+    image: "${APP_IMAGE:?APP_IMAGE is required}"
+    pull_policy: never
+    environment:
+      DEPENDENCY_URL: http://dependency:8080/api/health
+    depends_on:
+      dependency:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1::8080"
+    security_opt:
+      - no-new-privileges:true
