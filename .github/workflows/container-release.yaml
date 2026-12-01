@@ -1,0 +1,128 @@
+
+name: Reusable Container Release
+
+on:
+  workflow_call:
+    inputs:
+      registry-username:
+        type: string
+        default: ""
+      image-name:
+        type: string
+        required: true
+      context:
+        type: string
+        default: "."
+      dockerfile:
+        type: string
+        default: Dockerfile
+      container-port:
+        type: number
+        default: 8080
+      health-path:
+        type: string
+        default: /api/health
+      smoke-env:
+        type: string
+        default: ""
+      publish:
+        type: boolean
+        default: false
+      smoke-compose-file:
+        type: string
+        default: ""
+
+    secrets:
+      registry-token:
+        required: false
+
+    outputs:
+      image-tag:
+        value: ${{ jobs.build.outputs.image-tag }}
+      image-digest:
+        value: ${{ jobs.build.outputs.image-digest }}
+      attestation-id:
+        value: ${{ jobs.attest.outputs.attestation-id }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    permissions:
+      contents: read
+
+    uses: ./.github/workflows/container-build.yaml
+
+    with:
+      registry-username: ${{ inputs.registry-username }}
+      image-name: ${{ inputs.image-name }}
+      context: ${{ inputs.context }}
+      dockerfile: ${{ inputs.dockerfile }}
+      container-port: ${{ inputs.container-port }}
+      health-path: ${{ inputs.health-path }}
+      smoke-env: ${{ inputs.smoke-env }}
+      publish: ${{ inputs.publish }}
+      smoke-compose-file: ${{ inputs.smoke-compose-file }}
+
+    secrets:
+      registry-token: ${{ secrets.registry-token }}
+
+  attest:
+    name: Artifact Attestation
+    needs: build
+    if: inputs.publish && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+
+    outputs:
+      attestation-id: ${{ steps.sign.outputs.attestation-id }}
+
+    steps:
+      - name: Validate published image identity
+        id: subject
+        env:
+          IMAGE_REF: ${{ needs.build.outputs.image-digest }}
+          IMAGE_NAME: ${{ inputs.image-name }}
+        run: |
+          set -euo pipefail
+
+          [[ "$IMAGE_NAME" == docker.io/* ]]
+          [[ "$IMAGE_REF" == "$IMAGE_NAME@"* ]]
+
+          digest="${IMAGE_REF##*@}"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+
+          echo "name=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate signed build provenance
+        id: sign
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ steps.subject.outputs.name }}
+          subject-digest: ${{ steps.subject.outputs.digest }}
+          push-to-registry: false
+          create-storage-record: false
+
+      - name: Record attestation
+        env:
+          ATTESTATION_ID: ${{ steps.sign.outputs.attestation-id }}
+          ATTESTATION_URL: ${{ steps.sign.outputs.attestation-url }}
+        run: |
+          set -euo pipefail
+
+          test -n "$ATTESTATION_ID"
+
+          {
+            echo "## Artifact Provenance"
+            echo ""
+            echo "- Attestation ID: ${ATTESTATION_ID}"
+            echo "- Attestation URL: ${ATTESTATION_URL}"
+          } >> "$GITHUB_STEP_SUMMARY"

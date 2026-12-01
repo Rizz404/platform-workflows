@@ -262,9 +262,9 @@ jobs:
         run: |
           set -euo pipefail
 
-          docker push "$IMAGE_TAG"
+          docker push "$IMAGE_TAG" | tee "${RUNNER_TEMP}/container-push.log"
 
-          digest="$(docker buildx imagetools inspect "$IMAGE_TAG" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          digest="$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}) size: [0-9]+.*/\1/p' "${RUNNER_TEMP}/container-push.log" | tail -n 1)"
 
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
 
