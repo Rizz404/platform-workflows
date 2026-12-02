@@ -4,3 +4,4 @@ target/
 coverage/
 coverage.out
 *.class
+__pycache__
