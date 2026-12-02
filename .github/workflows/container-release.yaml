@@ -43,6 +43,9 @@ on:
         value: ${{ jobs.build.outputs.image-digest }}
       attestation-id:
         value: ${{ jobs.attest.outputs.attestation-id }}
+      metadata:
+        description: Verified release metadata candidate (JSON)
+        value: ${{ jobs.metadata.outputs.metadata }}
 
 permissions:
   contents: read
@@ -126,3 +129,31 @@ jobs:
             echo "- Attestation ID: ${ATTESTATION_ID}"
             echo "- Attestation URL: ${ATTESTATION_URL}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  metadata:
+    name: Release metadata
+    needs: [build, attest]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      metadata: ${{ steps.generate.outputs.metadata }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - id: generate
+        env:
+          IMAGE_REPO: ${{ inputs.image-name }}
+          IMAGE_REF: ${{ needs.build.outputs.image-digest }}
+          ATTESTATION_ID: ${{ needs.attest.outputs.attestation-id }}
+        run: python3 scripts/release/release.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-metadata-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-metadata.json
+          if-no-files-found: error
+          retention-days: 30
