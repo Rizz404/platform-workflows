@@ -40,7 +40,8 @@ jobs:
       - name: Validate GitHub Actions workflows
         run: |
           "$RUNNER_TEMP/actionlint-bin/actionlint" -version
-          "$RUNNER_TEMP/actionlint-bin/actionlint" -color
+          # Temporary workaround for actionlint issue #757.
+          "$RUNNER_TEMP/actionlint-bin/actionlint" -color -ignore 'property "workflow_(repository|sha)" is not defined in object type'
 
   release-metadata-tests:
     name: Release metadata tests
