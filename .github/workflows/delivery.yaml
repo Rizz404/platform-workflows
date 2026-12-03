@@ -1,0 +1,63 @@
+name: Shared delivery
+on:
+  workflow_call:
+    inputs:
+      policy:
+        type: string
+        default: ci-only
+      metadata:
+        type: string
+        required: true
+      records:
+        type: boolean
+        default: false
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - shell: bash
+        env:
+          POLICY: ${{ inputs.policy }}
+        run: |
+          case "$POLICY" in ci-only|manual|automatic) ;; *) exit 1 ;; esac
+  staging:
+    needs: policy
+    if: inputs.policy != 'ci-only' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    uses: ./.github/workflows/deploy.yaml
+    with:
+      operation: stage
+      target: staging
+      metadata: ${{ inputs.metadata }}
+  production:
+    needs: staging
+    if: inputs.policy == 'automatic' && needs.staging.result == 'success'
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    uses: ./.github/workflows/deploy.yaml
+    with:
+      operation: promote
+      target: production
+      metadata: ${{ inputs.metadata }}
+  record-staging:
+    needs: staging
+    if: inputs.records && needs.staging.result == 'success'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deployment-record.yaml
+    with:
+      evidence: ${{ needs.staging.outputs.evidence }}
+  record-production:
+    needs: [production, record-staging]
+    if: always() && !cancelled() && inputs.records && needs.production.result == 'success'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deployment-record.yaml
+    with:
+      evidence: ${{ needs.production.outputs.evidence }}

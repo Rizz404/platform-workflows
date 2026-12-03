@@ -1,0 +1,44 @@
+name: Required CI gate
+on:
+  workflow_call:
+    inputs:
+      language-results:
+        type: string
+        required: true
+      security-result:
+        type: string
+        required: true
+      plan-result:
+        type: string
+        required: true
+      container-required:
+        type: string
+        required: true
+      container-result:
+        type: string
+        required: true
+jobs:
+  gate:
+    name: Required validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - env:
+          LANGUAGES: ${{ inputs.language-results }}
+          SECURITY: ${{ inputs.security-result }}
+          PLAN: ${{ inputs.plan-result }}
+          REQUIRED: ${{ inputs.container-required }}
+          CONTAINER: ${{ inputs.container-result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e 'type=="array" and length>0 and all(.[]; .=="success")' <<< "$LANGUAGES" >/dev/null
+          test "$SECURITY" = success
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            test "$PLAN" = success
+            case "$REQUIRED:$CONTAINER" in true:success|false:skipped|false:success) ;; *) exit 1 ;; esac
+          else
+            test "$PLAN" = skipped
+            test "$CONTAINER" = success
+          fi

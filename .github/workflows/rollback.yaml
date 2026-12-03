@@ -1,0 +1,17 @@
+name: Shared rollback
+on:
+  workflow_call:
+    outputs:
+      evidence:
+        value: ${{ jobs.rollback.outputs.evidence }}
+jobs:
+  rollback:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    uses: ./.github/workflows/deploy.yaml
+    with:
+      operation: rollback
+      target: production
