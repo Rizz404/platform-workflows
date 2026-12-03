@@ -59,3 +59,9 @@ jobs:
 
       - name: Run release metadata tests
         run: python3 -m unittest discover -s scripts/release -p test_release.py -v
+
+      - name: Test release verifier and PR classifier
+        run: |
+          python3 -m unittest discover -s scripts/release -p 'test_*.py' -v
+          python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
+          python3 -m py_compile scripts/release/record.py scripts/release/verify.py scripts/ci/plan.py

@@ -1,0 +1,90 @@
+name: Shared deployment
+on:
+  workflow_call:
+    inputs:
+      operation:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+      metadata:
+        type: string
+        default: ''
+    outputs:
+      evidence:
+        value: ${{ jobs.remote.outputs.evidence }}
+jobs:
+  remote:
+    name: Deploy or recover
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    environment: ${{ inputs.target }}
+    outputs:
+      evidence: ${{ steps.ssh.outputs.evidence }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: inputs.operation == 'stage' || inputs.operation == 'promote'
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Verify release on runner
+        id: verify
+        if: inputs.operation == 'stage' || inputs.operation == 'promote'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          METADATA: ${{ inputs.metadata }}
+          IMAGE_REPOSITORY: ${{ vars.CD_IMAGE_REPOSITORY }}
+          REQUIRED_JOBS: ${{ vars.CD_REQUIRED_JOBS }}
+          RELEASE_WORKFLOW_ID: ${{ vars.CD_RELEASE_WORKFLOW_ID }}
+          SIGNER_SHA: ${{ job.workflow_sha }}
+        run: python3 scripts/release/verify.py
+      - name: Send restricted request
+        id: ssh
+        shell: bash
+        env:
+          OPERATION: ${{ inputs.operation }}
+          TARGET: ${{ inputs.target }}
+          METADATA: ${{ inputs.metadata }}
+          RELEASE_ORDER: ${{ steps.verify.outputs.release_order }}
+          APPLICATION: ${{ vars.CD_APPLICATION }}
+          HOST: ${{ vars.CD_HOST }}
+          PORT: ${{ vars.CD_PORT }}
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ secrets.CD_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.CD_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          case "$TARGET:$OPERATION" in
+            staging:stage|staging:status|production:promote|production:rollback|production:status) ;;
+            *) exit 1 ;;
+          esac
+          [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
+          [[ "$PORT" =~ ^[0-9]+$ ]]
+          test -n "$KEY" && test -n "$KNOWN_HOSTS"
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$KEY" > "$dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
+          if [[ "$OPERATION" == stage || "$OPERATION" == promote ]]; then
+            test -n "$METADATA" && test -n "$RELEASE_ORDER"
+            jq -n --arg op "$OPERATION" --argjson release "$METADATA" --argjson order "$RELEASE_ORDER" '{operation:$op,release:$release,release_order:$order}' > "$dir/request"
+            current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+            test "$current" = "$(jq -r '.release.source_sha' "$dir/request")"
+          else
+            test -z "$METADATA"
+            jq -n --arg op "$OPERATION" '{operation:$op}' > "$dir/request"
+          fi
+          ssh -T -p "$PORT" -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 "platform-cd@$HOST" < "$dir/request" > "$dir/result"
+          result=$(jq -ce --arg app "$APPLICATION" --arg target "$TARGET" 'select(.schema_version==1 and .status=="verified" and .application==$app and .environment==$target and (.release|type=="object"))' "$dir/result")
+          if [[ "$OPERATION" == stage || "$OPERATION" == promote ]]; then
+            jq -e --argjson release "$METADATA" --argjson order "$RELEASE_ORDER" '.release==$release and .release_order==$order' "$dir/result" > /dev/null
+          fi
+          printf 'evidence=%s\n' "$result" >> "$GITHUB_OUTPUT"

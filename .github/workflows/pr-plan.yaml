@@ -1,0 +1,39 @@
+name: Plan PR validation
+on:
+  workflow_call:
+    inputs:
+      fast-paths:
+        type: string
+        default: '[]'
+      force-full:
+        type: boolean
+        default: true
+    outputs:
+      container-required:
+        value: ${{ jobs.plan.outputs.container-required }}
+jobs:
+  plan:
+    name: Classify changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      container-required: ${{ steps.classify.outputs.required }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          path: source
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+          path: platform
+      - id: classify
+        env:
+          FAST_PATHS: ${{ inputs.fast-paths }}
+          FORCE_FULL: ${{ inputs.force-full }}
+        run: python3 platform/scripts/ci/plan.py source

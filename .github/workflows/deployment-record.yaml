@@ -1,0 +1,41 @@
+name: Synchronize deployment record
+on:
+  workflow_call:
+    inputs:
+      evidence:
+        type: string
+        required: true
+jobs:
+  record:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    environment: deployment-records
+    steps:
+      - uses: actions/checkout@__CHECKOUT_SHA__
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/create-github-app-token@__APP_TOKEN_SHA__
+        id: token
+        with:
+          client-id: ${{ vars.CD_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CD_APP_PRIVATE_KEY }}
+          owner: ${{ vars.CD_INFRA_OWNER }}
+          repositories: ${{ vars.CD_INFRA_REPOSITORY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Update record through protected PR
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          EVIDENCE: ${{ inputs.evidence }}
+          SOURCE_REPO: ${{ github.repository }}
+          CD_APPLICATION: ${{ vars.CD_APPLICATION }}
+          CD_IMAGE_REPOSITORY: ${{ vars.CD_IMAGE_REPOSITORY }}
+          CD_INFRA_OWNER: ${{ vars.CD_INFRA_OWNER }}
+          CD_INFRA_REPOSITORY: ${{ vars.CD_INFRA_REPOSITORY }}
+          CD_BOT_LOGIN: ${{ vars.CD_BOT_LOGIN }}
+        run: python3 scripts/release/record.py
