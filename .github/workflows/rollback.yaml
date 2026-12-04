@@ -1,9 +1,15 @@
 name: Shared rollback
 on:
   workflow_call:
+    secrets:
+      CD_SSH_KEY:
+        required: true
+      CD_KNOWN_HOSTS:
+        required: true
     outputs:
       evidence:
         value: ${{ jobs.rollback.outputs.evidence }}
+
 jobs:
   rollback:
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
@@ -15,3 +21,6 @@ jobs:
     with:
       operation: rollback
       target: production
+    secrets:
+      CD_SSH_KEY: ${{ secrets.CD_SSH_KEY }}
+      CD_KNOWN_HOSTS: ${{ secrets.CD_KNOWN_HOSTS }}

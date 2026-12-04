@@ -1,3 +1,4 @@
+
 name: Shared delivery
 on:
   workflow_call:
@@ -11,6 +12,12 @@ on:
       records:
         type: boolean
         default: false
+    secrets:
+      CD_SSH_KEY:
+        required: false
+      CD_KNOWN_HOSTS:
+        required: false
+
 jobs:
   policy:
     runs-on: ubuntu-24.04
@@ -21,6 +28,7 @@ jobs:
           POLICY: ${{ inputs.policy }}
         run: |
           case "$POLICY" in ci-only|manual|automatic) ;; *) exit 1 ;; esac
+
   staging:
     needs: policy
     if: inputs.policy != 'ci-only' && github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -33,6 +41,10 @@ jobs:
       operation: stage
       target: staging
       metadata: ${{ inputs.metadata }}
+    secrets:
+      CD_SSH_KEY: ${{ secrets.CD_SSH_KEY }}
+      CD_KNOWN_HOSTS: ${{ secrets.CD_KNOWN_HOSTS }}
+
   production:
     needs: staging
     if: inputs.policy == 'automatic' && needs.staging.result == 'success'
@@ -45,6 +57,10 @@ jobs:
       operation: promote
       target: production
       metadata: ${{ inputs.metadata }}
+    secrets:
+      CD_SSH_KEY: ${{ secrets.CD_SSH_KEY }}
+      CD_KNOWN_HOSTS: ${{ secrets.CD_KNOWN_HOSTS }}
+
   record-staging:
     needs: staging
     if: inputs.records && needs.staging.result == 'success'
@@ -53,6 +69,7 @@ jobs:
     uses: ./.github/workflows/deployment-record.yaml
     with:
       evidence: ${{ needs.staging.outputs.evidence }}
+
   record-production:
     needs: [production, record-staging]
     if: always() && !cancelled() && inputs.records && needs.production.result == 'success'
