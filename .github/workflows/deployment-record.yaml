@@ -5,6 +5,9 @@ on:
       evidence:
         type: string
         required: true
+    secrets:
+      CD_APP_PRIVATE_KEY:
+        required: true
 jobs:
   record:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
@@ -14,12 +17,22 @@ jobs:
       contents: read
     environment: deployment-records
     steps:
-      - uses: actions/checkout@__CHECKOUT_SHA__
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           persist-credentials: false
-      - uses: actions/create-github-app-token@__APP_TOKEN_SHA__
+      - name: Validate record credential
+        shell: bash
+        env:
+          APP_KEY: ${{ secrets.CD_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$APP_KEY" ]]; then
+            echo "::error::CD_APP_PRIVATE_KEY is empty"
+            exit 1
+          fi
+      - uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3
         id: token
         with:
           client-id: ${{ vars.CD_APP_CLIENT_ID }}

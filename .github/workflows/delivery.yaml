@@ -1,4 +1,3 @@
-
 name: Shared delivery
 on:
   workflow_call:
@@ -16,6 +15,8 @@ on:
       CD_SSH_KEY:
         required: false
       CD_KNOWN_HOSTS:
+        required: false
+      CD_APP_PRIVATE_KEY:
         required: false
 
 jobs:
@@ -69,6 +70,8 @@ jobs:
     uses: ./.github/workflows/deployment-record.yaml
     with:
       evidence: ${{ needs.staging.outputs.evidence }}
+    secrets:
+      CD_APP_PRIVATE_KEY: ${{ secrets.CD_APP_PRIVATE_KEY }}
 
   record-production:
     needs: [production, record-staging]
@@ -78,3 +81,5 @@ jobs:
     uses: ./.github/workflows/deployment-record.yaml
     with:
       evidence: ${{ needs.production.outputs.evidence }}
+    secrets:
+      CD_APP_PRIVATE_KEY: ${{ secrets.CD_APP_PRIVATE_KEY }}
