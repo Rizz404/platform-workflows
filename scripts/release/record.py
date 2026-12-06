@@ -7,6 +7,68 @@ def run(*args,cwd=None):
 def require(ok,msg):
     if not ok: raise RuntimeError(msg)
 
+def wait_for_record_merge(git, gh, url, branch, timeout=600):
+    deadline = time.monotonic() + timeout
+
+    while time.monotonic() < deadline:
+        pr = json.loads(
+            gh(
+                'pr', 'view', url,
+                '--json', 'mergeStateStatus,state,headRefOid'
+            )
+        )
+
+        if pr['state'] == 'MERGED':
+            return
+
+        require(pr['state'] == 'OPEN', 'record PR no longer open')
+
+        merge_state = pr['mergeStateStatus']
+
+        if merge_state in ('BEHIND', 'CLEAN'):
+            local_head = git('rev-parse', 'HEAD')
+
+            require(
+                local_head == pr['headRefOid'],
+                'record PR head changed unexpectedly'
+            )
+
+        if merge_state == 'BEHIND':
+            print('Record PR behind main; rebasing', flush=True)
+
+            git('fetch', 'origin', 'main')
+            git('rebase', 'origin/main')
+            git(
+                'push',
+                f'--force-with-lease=refs/heads/{branch}:{local_head}',
+                'origin',
+                f'HEAD:refs/heads/{branch}'
+            )
+
+        elif merge_state == 'CLEAN':
+            try:
+                gh(
+                    'pr', 'merge', url,
+                    '--squash',
+                    '--match-head-commit', local_head
+                )
+            except subprocess.CalledProcessError:
+                print(
+                    'Record merge rejected; checking PR state again',
+                    flush=True
+                )
+            else:
+                result = json.loads(
+                    gh('pr', 'view', url, '--json', 'state')
+                )
+
+                if result['state'] == 'MERGED':
+                    return
+
+        time.sleep(10)
+
+    raise RuntimeError('record PR checks/merge timeout')
+
 def main():
     evidence=json.loads(os.environ['EVIDENCE']); repo=os.environ['SOURCE_REPO']
     app=os.environ['CD_APPLICATION']; target=evidence['environment']
@@ -64,7 +126,13 @@ def main():
             raise RuntimeError('record PR checks/merge timeout')
         except Exception:
             # Close unmerged PR; retry sync from fresh server status, never redeploy to fix Git.
-            try: gh('pr','close',url)
-            except Exception: pass
-            raise
+            try:
+                wait_for_record_merge(git, gh, url, branch)
+            except Exception:
+                # Close unmerged PR; retry from fresh runtime evidence.
+                try:
+                    gh('pr', 'close', url)
+                except Exception:
+                    pass
+                raise
 if __name__=='__main__': main()
