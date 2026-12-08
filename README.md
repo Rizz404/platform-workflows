@@ -1,143 +1,252 @@
 # Platform Workflows
 
-Reusable GitHub Actions workflows for portable, secure, and maintainable CI/CD.
+Reusable GitHub Actions workflows that provide a shared CI/CD pipeline for
+application repositories: language validation, source security scanning,
+container build and release, signed provenance, deployment, rollback, and
+deployment record synchronization.
 
-## Available Workflows
+Application repositories call these workflows through `workflow_call` and stay
+responsible for their own code, tests, dependency definitions, Dockerfile,
+health endpoints, and runtime configuration.
 
-| Workflow             | Purpose                                                                                                  |
-| -------------------- | -------------------------------------------------------------------------------------------------------- |
-| ci-go.yml            | Go dependency verification, formatting, static analysis, testing, and build                              |
-| ci-node.yml          | npm installation, linting, testing, build, and dependency auditing                                       |
-| container-build.yaml | Container build, vulnerability scanning, SBOM generation, runtime smoke testing, and registry publishing |
+## Architecture
 
-## Design Principles
+```text
+Application repository (.github/workflows/ci.yaml)
+  ├─ pr-plan.yaml            classify PR changes (pull requests only)
+  ├─ ci-go / ci-node / ci-java
+  ├─ source-security.yaml    Trivy secret and dependency scan
+  ├─ container-release.yaml  build, scan, SBOM, smoke test, publish, attest, metadata
+  ├─ ci-gate.yaml            single required status check
+  └─ delivery.yaml           policy-driven delivery (push to main only)
+        ├─ deploy.yaml               stage → staging, promote → production
+        └─ deployment-record.yaml    protected PR to platform-infra
+```
 
-- Portable application contracts
-- Least privilege
-- Immutable workflow references
-- Reproducible dependency installation
-- No production credentials in CI
-- Compatibility with container-based deployment targets
-- Incremental adoption without unnecessary abstraction
+Deployments are executed over SSH by a restricted runtime on the target host,
+which is provisioned by [platform-infra](https://github.com/Rizz404/platform-infra).
+The workflows never execute caller source code during release verification or
+deployment; trusted scripts are checked out from this repository at the
+workflow's own commit (`job.workflow_sha`).
+
+## Reusable Workflows
+
+| Workflow | Purpose |
+| --- | --- |
+| [`ci-go.yaml`](.github/workflows/ci-go.yaml) | `go mod download`/`verify`, `gofmt` check, `go vet`, `go test -cover`, `go build`, and a check that `go.mod`/`go.sum` are unchanged |
+| [`ci-node.yaml`](.github/workflows/ci-node.yaml) | `npm ci`, optional `npm run lint` and `npm test`, `npm run build`, `npm audit --audit-level=high`, and a lockfile drift check |
+| [`ci-java.yaml`](.github/workflows/ci-java.yaml) | `./mvnw -B -ntp verify` with the Maven Wrapper and a `pom.xml`/wrapper drift check |
+| [`source-security.yaml`](.github/workflows/source-security.yaml) | Trivy filesystem scan for secrets and HIGH/CRITICAL dependency vulnerabilities |
+| [`pr-plan.yaml`](.github/workflows/pr-plan.yaml) | Decides whether a pull request requires container validation |
+| [`container-build.yaml`](.github/workflows/container-build.yaml) | Buildx image build, Trivy secret/vulnerability scan, CycloneDX SBOM, runtime smoke test, and optional Docker Hub publishing |
+| [`container-release.yaml`](.github/workflows/container-release.yaml) | `container-build.yaml` plus signed build provenance (`actions/attest`) and release metadata generation |
+| [`ci-gate.yaml`](.github/workflows/ci-gate.yaml) | Fail-closed aggregate check over language, security, plan, and container results |
+| [`delivery.yaml`](.github/workflows/delivery.yaml) | Applies the delivery policy: staging, production, and deployment records |
+| [`deploy.yaml`](.github/workflows/deploy.yaml) | Verifies a release on the runner and sends a `stage`, `promote`, `rollback`, or `status` request to the target host |
+| [`rollback.yaml`](.github/workflows/rollback.yaml) | Manual production rollback to the previous verified release |
+| [`deployment-record.yaml`](.github/workflows/deployment-record.yaml) | Opens and merges a protected pull request in the infrastructure repository with verified deployment evidence |
+
+All third-party actions are pinned to full commit SHAs. Dependabot keeps them
+updated weekly.
+
+### Container validation
+
+`container-build.yaml` tags the image as `<image-name>:<commit-sha>` and fails on
+HIGH or CRITICAL vulnerabilities. The smoke test runs the image and polls
+`health-path` on `container-port`, either standalone (with optional
+`smoke-env`) or together with disposable dependencies declared in a trusted
+Compose file (`smoke-compose-file`). Images are published only when `publish`
+is `true`. Trivy reports and the SBOM are uploaded as workflow artifacts.
+
+### Pull request classification
+
+[`scripts/ci/plan.py`](scripts/ci/plan.py) is conservative. Container
+validation may be skipped only when every change is a modification (`M`) of a
+path that matches the caller's `fast-paths` regular expressions. Added,
+deleted, renamed, or mode-changed files, paths related to migrations, schema,
+configuration, security, authentication, Docker, Compose, or dependency
+manifests, and any classification error always require full validation.
+`force-full: true` disables the fast path.
+
+Configure the always-running gate job (the job that calls `ci-gate.yaml`) as the
+required status check. Do not require the conditionally skipped container job
+directly. Pushes to `main` always run the complete job set.
+
+### Release metadata and verification
+
+On pushes to `main`, `container-release.yaml` produces a JSON metadata
+document (schema version 1) containing the repository, source SHA, image
+digest reference, workflow run identity, and attestation ID
+([`scripts/release/release.py`](scripts/release/release.py)).
+
+Before any deployment, [`scripts/release/verify.py`](scripts/release/verify.py)
+confirms that:
+
+- the release run belongs to the caller's `.github/workflows/ci.yaml` on
+  `main` and matches the registered workflow ID;
+- every job listed in `CD_REQUIRED_JOBS` succeeded (the list must include the
+  `Release metadata` job);
+- the image repository and signed provenance match the release.
+
+`deploy.yaml` additionally checks that the release source SHA is still the
+current head of `main`.
+
+## Delivery Policies
+
+`delivery.yaml` accepts one of three policies:
+
+| Policy | Staging | Production |
+| --- | --- | --- |
+| `ci-only` | Disabled | Disabled |
+| `manual` | Automatic on push to `main` | Manual promotion |
+| `automatic` | Automatic on push to `main` | Automatic after successful staging |
+
+When `records: true`, verified staging and production evidence is written to
+the infrastructure repository through `deployment-record.yaml`.
+
+Staging and production always use the same immutable image digest. Production
+promotion uses the release that is currently active in staging.
+
+## Consumer Configuration
+
+### Repository variables and secrets
+
+| Name | Type | Used by |
+| --- | --- | --- |
+| `DOCKERHUB_USERNAME` | Variable | Container publishing |
+| `DOCKERHUB_TOKEN` | Secret | Container publishing (pass only on pushes to `main`) |
+| `CD_APPLICATION` | Variable | Application slug registered on the target host |
+| `CD_IMAGE_REPOSITORY` | Variable | Expected image repository |
+| `CD_REQUIRED_JOBS` | Variable | JSON array of job names that must succeed in the release run |
+| `CD_RELEASE_WORKFLOW_ID` | Variable | Numeric ID of the caller's CI workflow |
+| `CD_HOST`, `CD_PORT` | Variables | Deployment host and SSH port |
+
+### GitHub environments
+
+| Environment | Secrets | Variables |
+| --- | --- | --- |
+| `staging`, `production` | `CD_SSH_KEY` (unencrypted private key), `CD_KNOWN_HOSTS` | Environment-specific overrides of the variables above, if needed |
+| `deployment-records` | `CD_APP_PRIVATE_KEY` | `CD_APP_CLIENT_ID`, `CD_INFRA_OWNER`, `CD_INFRA_REPOSITORY`, `CD_BOT_LOGIN` |
+
+`deploy.yaml` validates the SSH key format and that `CD_KNOWN_HOSTS` contains
+the deployment host before connecting. Host key checking is always strict.
+
+### Caller requirements
+
+- The CI workflow file must be `.github/workflows/ci.yaml`.
+- Jobs that publish, attest, or deploy need `attestations: write`,
+  `id-token: write`, or `actions: read`/`attestations: read` as shown in the
+  examples.
+- Use one concurrency group (for example `platform-cd`) for CI, deployment,
+  rollback, and record workflows so lifecycle operations are serialized.
+- Pin every reusable workflow call to the same reviewed commit SHA of this
+  repository.
 
 ## Usage
 
-Call reusable workflows from application repositories using `workflow_call` inputs and pin the workflow reference to a reviewed commit SHA.
+Copy a template from [`examples/`](examples/) into the application repository:
 
-## Status
+| Example | Purpose |
+| --- | --- |
+| `go-node-ci.yaml` | Go backend and Node.js frontend CI with delivery |
+| `java-ci.yaml` | Java (Maven) CI with delivery |
+| `deploy-production.yaml` | Manual production promotion of the staged release |
+| `rollback-production.yaml` | Manual production rollback |
+| `sync-deployment-record.yaml` | Reconcile a deployment record without redeploying |
 
-Pilot-validated using lrc-translate (Go and React).
+Replace the example image name, language versions, working directories, port,
+health path, and pinned SHA before use. The examples README describes the
+recommended onboarding order. Start with `policy: ci-only`, `records: false`,
+and `force-full: true`, then enable delivery after the target host and
+deployment records are registered in platform-infra.
 
-Reusable CI, container builds, security scanning, SBOM generation,
-runtime smoke testing, and registry publishing are supported.
+Minimal Go service with CI only:
 
-Production deployment integration is planned for a later phase.
+```yaml
+jobs:
+  backend:
+    uses: Rizz404/platform-workflows/.github/workflows/ci-go.yaml@<reviewed-sha>
+    with:
+      go-version: "1.27.3"
 
+  container:
+    needs: backend
+    uses: Rizz404/platform-workflows/.github/workflows/container-build.yaml@<reviewed-sha>
+    with:
+      image-name: docker.io/<namespace>/<image>
+      container-port: 8080
+      health-path: /api/health
+      publish: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      registry-username: ${{ vars.DOCKERHUB_USERNAME }}
+    secrets:
+      registry-token: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.DOCKERHUB_TOKEN || '' }}
+```
 
-## Shared CI/CD Platform
+### Versioning
 
-Stable Phase 16 baseline: v0.7.1
+Releases are tagged (`vMAJOR.MINOR.PATCH`). Callers reference the commit SHA
+of a reviewed tag rather than the tag name. The current release, `v0.7.1`,
+resolves to `1d88daa6ce6cbb6eb47cf39a1f6416437ce6a2a4`.
 
-Immutable workflow reference:
+## Operational Recovery
 
-`1d88daa6ce6cbb6eb47cf39a1f6416437ce6a2a4`
+| Situation | Action |
+| --- | --- |
+| Production promotion required under `manual` policy | Run the caller's *Deploy production* workflow |
+| Production release must be reverted | Run *Rollback production*; it restores the previous verified release when database compatibility allows it |
+| Deployment succeeded but the record PR failed | Verify runtime state, then run *Synchronize deployment record* |
 
-### Platform Responsibilities
+Record synchronization reads verified status from the host and does not
+rebuild or redeploy. Record PRs are merged with bounded retries and never
+bypass branch protection. Database backups are never restored automatically;
+incompatible schema changes require operator maintenance on the host.
 
-The platform provides reusable workflows for language validation,
-source security, risk-based pull request classification, container
-validation, release metadata, deployment, rollback, and deployment
-record synchronization.
+## Repository Structure
 
-Application repositories remain responsible for application code,
-tests, dependency definitions, container build contracts, health
-endpoints, and application-specific configuration.
+```text
+.github/workflows/   Reusable workflows and this repository's own validation
+examples/            Copy-ready caller workflows
+scripts/ci/          Pull request classifier and tests
+scripts/release/     Release metadata, verification, and record scripts with tests
+tests/fixtures/      Go, Node.js, Java, and Compose fixtures for regression runs
+```
 
-### Delivery Policies
+## Testing
 
-| Policy    | Staging   | Production          |
-| --------- | --------- | ------------------- |
-| ci-only   | Disabled  | Disabled            |
-| manual    | Automatic | Manual promotion    |
-| automatic | Automatic | Automatic promotion |
+Run the Python unit tests locally (Python 3, standard library only):
 
-All deployment policies require successful main-branch validation
-before an official release can be published.
+```sh
+python3 -m unittest discover -s scripts/release -p 'test_*.py' -v
+python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
+```
 
-### Pull Request Validation
+Lint workflows with [actionlint](https://github.com/rhysd/actionlint):
 
-Pull requests always run the required language and source security
-checks.
+```sh
+go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.11
+actionlint -ignore 'property "workflow_(repository|sha)" is not defined in object type'
+```
 
-Container validation may be skipped only for eligible modifications
-that match a reviewed application-specific allowlist.
+On every pull request and push to `main`, this repository runs:
 
-Added, deleted, renamed, and unclassified files require full
-container validation.
+| Workflow | Checks |
+| --- | --- |
+| `validate.yaml` | actionlint and the Python unit tests |
+| `regression-languages.yaml` | `ci-node.yaml` and `ci-java.yaml` against the fixtures |
+| `regression-standalone.yaml` | `ci-go.yaml` and a standalone container smoke test |
+| `regression-compose.yaml` | Container smoke test with Compose dependencies |
 
-Configure an always-running aggregate validation job as a required
-status check. Do not directly require conditionally absent internal
-container jobs.
+## Runtime Compatibility
 
-Production release verification must still require the complete
-main-branch validation job set.
+Application images are standard OCI images and can run on Docker or rootless
+Podman. The deployment executor on the target host uses Docker Compose.
 
-### Release Lifecycle
+## Related Repositories
 
-Application PR
-→ Required validation
-→ Protected main branch
-→ Full CI
-→ Immutable OCI image
-→ Signed provenance
-→ Release metadata
-→ Verified staging deployment
-→ Production compatibility gates
-→ Production promotion
-→ Protected deployment record PRs
-
-Staging and production promote the same immutable image digest.
-
-### Operational Recovery
-
-Manual promotion, rollback, and record synchronization are supported
-through reusable workflows.
-
-A deployment record failure does not automatically mean that the
-application deployment failed. Verify runtime state before choosing
-a recovery action.
-
-Use record synchronization to reconcile verified deployment evidence
-without rebuilding or redeploying the application.
-
-### Reference Implementations
-
-- Portfolio API: Java, Spring Boot, PostgreSQL, Redis.
-- LRC Translate: Go, React, SQLite.
-- Serverless Lab: Go, CI-only reference.
-
-### Runtime Compatibility
-
-Application images have been validated with Docker and rootless
-Podman.
-
-The current shared production deployment executor uses Docker Compose.
-Podman compatibility of the complete deployment executor is not
-claimed.
-
-Infrastructure provisioning and restricted deployment authorization
-are maintained in platform-infra.
-
-### Safety Boundaries
-
-Incompatible database migrations require controlled operator
-maintenance.
-
-Application rollback restores a previous verified application image
-when schema compatibility permits it.
-
-Database backups are never restored automatically.
-
-Protected deployment records use bounded merge retries without
-bypassing required status checks or branch protection.
-
+| Repository | Role |
+| --- | --- |
+| [platform-infra](https://github.com/Rizz404/platform-infra) | Ansible provisioning, deployment runtime, and deployment records |
+| [lrc-translate](https://github.com/Rizz404/lrc-translate) | Go and React consumer with `automatic` delivery |
+| [portfolio-api](https://github.com/Rizz404/portfolio-api) | Java and Spring Boot consumer with `automatic` delivery |
+| [platform-serverless-lab](https://github.com/Rizz404/platform-serverless-lab) | Stateless Go consumer using CI and container build only |
+| [centralized-monitoring-deployment](https://github.com/Rizz404/centralized-monitoring-deployment) | Monitoring for the deployed applications |
