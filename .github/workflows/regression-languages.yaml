@@ -24,6 +24,60 @@ jobs:
       run-lint: true
       run-tests: true
 
+  bun:
+    name: Bun Regression
+    uses: ./.github/workflows/ci-node.yaml
+    with:
+      node-version: "26.14.0"
+      package-manager: bun
+      package-manager-version: "1.4.5"
+      working-directory: tests/fixtures/bun-app
+
+  pnpm:
+    name: pnpm Regression
+    uses: ./.github/workflows/ci-node.yaml
+    with:
+      node-version: "26.14.0"
+      package-manager: pnpm
+      package-manager-version: "12.28.0"
+      working-directory: tests/fixtures/pnpm-app
+
+  yarn:
+    name: Yarn Regression
+    uses: ./.github/workflows/ci-node.yaml
+    with:
+      node-version: "26.14.0"
+      package-manager: yarn
+      package-manager-version: "4.19.0"
+      working-directory: tests/fixtures/yarn-app
+
+  trivy-lockfiles:
+    name: Lockfile Scan Regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # Trivy exits 0 when it cannot parse a lockfile, so assert it really found packages.
+      - name: Scan lockfile fixtures
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          scan-type: fs
+          scan-ref: tests/fixtures
+          scanners: vuln
+          list-all-pkgs: true
+          format: json
+          output: trivy-lockfiles.json
+      - name: Assert every lockfile was parsed
+        run: |
+          for lockfile in bun.lock pnpm-lock.yaml yarn.lock; do
+            jq -e --arg lockfile "$lockfile" '[.Results[]? | select(.Target | endswith($lockfile)) | .Packages[]? | select(.Name == "ms")] | length > 0' trivy-lockfiles.json >/dev/null \
+              || { echo "Trivy found no packages in $lockfile" >&2; exit 1; }
+          done
+
   java:
     name: Java Regression
     uses: ./.github/workflows/ci-java.yaml

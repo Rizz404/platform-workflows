@@ -1,0 +1,14 @@
+{
+  "name": "platform-yarn-regression",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "node --check index.js && node --check index.test.js",
+    "test": "node --test",
+    "build": "node -e \"const fs = require('node:fs'); fs.mkdirSync('dist', { recursive: true }); fs.copyFileSync('index.js', 'dist/index.js')\""
+  },
+  "dependencies": {
+    "ms": "2.1.3"
+  }
+}
