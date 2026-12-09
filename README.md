@@ -207,7 +207,7 @@ jobs:
   backend:
     uses: Rizz404/platform-workflows/.github/workflows/ci-go.yaml@<reviewed-sha>
     with:
-      go-version: "1.27.3"
+      go-version: "1.27.5"
 
   container:
     needs: backend
@@ -225,8 +225,8 @@ jobs:
 ### Versioning
 
 Releases are tagged (`vMAJOR.MINOR.PATCH`). Callers reference the commit SHA
-of a reviewed tag rather than the tag name. The current release, `v0.7.1`,
-resolves to `1d88daa6ce6cbb6eb47cf39a1f6416437ce6a2a4`.
+of a reviewed tag rather than the tag name. The current release, `v0.8.0`,
+resolves to `4fec5145f857693915572528db4294e679e4adee`.
 
 ## Operational Recovery
 
