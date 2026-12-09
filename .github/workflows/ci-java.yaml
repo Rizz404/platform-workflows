@@ -30,5 +30,6 @@ jobs:
           cache-dependency-path: ${{ inputs.working-directory }}/pom.xml
       - name: Build and test with Maven Wrapper
         run: bash ./mvnw -B -ntp verify
-      - name: Check dependency metadata remains unchanged
-        run: git diff --exit-code -- pom.xml .mvn/wrapper/maven-wrapper.properties
+      # Whole working tree. Dependency audit for Java is covered by source-security (Trivy).
+      - name: Verify working tree unchanged
+        run: git diff --exit-code

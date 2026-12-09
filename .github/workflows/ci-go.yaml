@@ -62,5 +62,9 @@ jobs:
       - name: Build application
         run: go build ./...
 
-      - name: Verify dependency files unchanged
-        run: git diff --exit-code -- go.mod go.sum
+      - name: Audit dependencies
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+
+      # Whole working tree, so a formatter or generator that rewrites tracked files fails the job.
+      - name: Verify working tree unchanged
+        run: git diff --exit-code
