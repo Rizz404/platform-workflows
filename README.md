@@ -33,9 +33,9 @@ workflow's own commit (`job.workflow_sha`).
 
 | Workflow | Purpose |
 | --- | --- |
-| [`ci-go.yaml`](.github/workflows/ci-go.yaml) | `go mod download`/`verify`, `gofmt` check, `go vet`, `go test -cover`, `go build`, and a check that `go.mod`/`go.sum` are unchanged |
-| [`ci-node.yaml`](.github/workflows/ci-node.yaml) | `npm ci`, optional `npm run lint` and `npm test`, `npm run build`, `npm audit --audit-level=high`, and a lockfile drift check |
-| [`ci-java.yaml`](.github/workflows/ci-java.yaml) | `./mvnw -B -ntp verify` with the Maven Wrapper and a `pom.xml`/wrapper drift check |
+| [`ci-go.yaml`](.github/workflows/ci-go.yaml) | `go mod download`/`verify`, `gofmt` check, `go vet`, `go test -cover`, `go build`, `govulncheck`, and a whole-working-tree drift check |
+| [`ci-node.yaml`](.github/workflows/ci-node.yaml) | Frozen install, optional `lint` and `test` scripts, `build`, high-severity audit, and a whole-working-tree drift check, for npm, Bun, pnpm, or Yarn 4 (see [Node.js package managers](#nodejs-package-managers)) |
+| [`ci-java.yaml`](.github/workflows/ci-java.yaml) | `./mvnw -B -ntp verify` with the Maven Wrapper and a whole-working-tree drift check |
 | [`source-security.yaml`](.github/workflows/source-security.yaml) | Trivy filesystem scan for secrets and HIGH/CRITICAL dependency vulnerabilities |
 | [`pr-plan.yaml`](.github/workflows/pr-plan.yaml) | Decides whether a pull request requires container validation |
 | [`container-build.yaml`](.github/workflows/container-build.yaml) | Buildx image build, Trivy secret/vulnerability scan, CycloneDX SBOM, runtime smoke test, and optional Docker Hub publishing |
@@ -48,6 +48,46 @@ workflow's own commit (`job.workflow_sha`).
 
 All third-party actions are pinned to full commit SHAs. Dependabot keeps them
 updated weekly.
+
+### Node.js package managers
+
+`ci-node.yaml` selects the toolchain with two inputs. `package-manager-version`
+must be an exact version (no ranges or `latest`) and is required unless
+`package-manager` is `npm`.
+
+| `package-manager` | Lockfile | Install | Audit |
+| --- | --- | --- | --- |
+| `npm` (default) | `package-lock.json` | `npm ci` | `npm audit --audit-level=high` |
+| `bun` | `bun.lock` (`bun.lockb` is rejected) | `bun install --frozen-lockfile` | `bun audit --audit-level=high` |
+| `pnpm` | `pnpm-lock.yaml` | `pnpm install --frozen-lockfile` | `pnpm audit --audit-level high` |
+| `yarn` (4 or newer) | `yarn.lock` | `yarn install --immutable` | `yarn npm audit --all --recursive --severity high` |
+
+Node.js is always installed, because lint, test, and build scripts run on it.
+The remaining steps call `<package-manager> run lint`, `run test`, and
+`run build`, so the application must define those scripts.
+
+### Adding a language or package manager
+
+Each language has one `ci-<language>.yaml`; package managers are an input of
+that file, never a separate workflow. Every `ci-*` workflow must:
+
+1. Fail on an unsupported package manager, a missing lockfile, or a lockfile
+   format that Trivy and Dependabot cannot read.
+2. Install with a frozen lockfile.
+3. Run lint or format checks, tests, and the build.
+4. Run the ecosystem's native dependency audit. The exception is Java, whose
+   audit is covered by `source-security.yaml`.
+5. End with `git diff --exit-code` over the whole working tree.
+6. Pin every action to a full commit SHA and keep the job name stable.
+7. Come with a fixture in `tests/fixtures/` and a job in
+   `regression-languages.yaml`. Lockfile formats must also be asserted in the
+   `Lockfile Scan Regression` job, because Trivy exits 0 when it cannot parse a
+   lockfile.
+8. Add its manifest and lockfile names to `DEPENDENCY_FILES` in
+   `scripts/ci/plan.py` and a case in `scripts/ci/test_plan.py`.
+
+Planned ecosystems, one per release when a repository needs them: Python
+(uv, pip, poetry), Flutter/Dart, Java with Gradle, .NET, and PHP/Composer.
 
 ### Container validation
 
@@ -208,7 +248,7 @@ incompatible schema changes require operator maintenance on the host.
 examples/            Copy-ready caller workflows
 scripts/ci/          Pull request classifier and tests
 scripts/release/     Release metadata, verification, and record scripts with tests
-tests/fixtures/      Go, Node.js, Java, and Compose fixtures for regression runs
+tests/fixtures/      Go, Node.js (npm, Bun, pnpm, Yarn), Java, and Compose fixtures for regression runs
 ```
 
 ## Testing
@@ -232,7 +272,7 @@ On every pull request and push to `main`, this repository runs:
 | Workflow | Checks |
 | --- | --- |
 | `validate.yaml` | actionlint and the Python unit tests |
-| `regression-languages.yaml` | `ci-node.yaml` and `ci-java.yaml` against the fixtures |
+| `regression-languages.yaml` | `ci-node.yaml` (npm, Bun, pnpm, Yarn), `ci-java.yaml`, and a Trivy lockfile parsing check against the fixtures |
 | `regression-standalone.yaml` | `ci-go.yaml` and a standalone container smoke test |
 | `regression-compose.yaml` | Container smoke test with Compose dependencies |
 
