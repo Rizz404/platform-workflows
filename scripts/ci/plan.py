@@ -1,11 +1,15 @@
 """Conservative classifier; only reviewed modifications can use the fast path."""
 import json, os, re, subprocess, sys
 
+# Dependency manifests and lockfiles of every supported ecosystem, matched on the file name.
+DEPENDENCY_FILES=re.compile(r'(package(-lock)?\.json|bun\.lockb?|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|\.yarnrc\.yml|\.npmrc|go\.(mod|sum|work(\.sum)?)|pom\.xml|(build|settings)\.gradle(\.kts)?|gradle\.(lockfile|properties)|composer\.(json|lock)|pyproject\.toml|(uv|poetry|Pipfile)\.lock|Pipfile|requirements[^/]*\.txt|pubspec\.(yaml|lock)|.*\.(cs|fs|vb)proj|packages\.lock\.json|Directory\.(Packages|Build)\.props|global\.json)',re.IGNORECASE)
+
 def requires_container(changes, patterns, force_full=False):
     if force_full or not changes or not patterns: return True
     rules=[re.compile(p) for p in patterns]
     for status,path in changes:
         if status!='M' or not any(r.fullmatch(path) for r in rules): return True
+        if DEPENDENCY_FILES.fullmatch(path.rsplit('/',1)[-1]): return True
         if any(x in path.lower() for x in ('migration','schema','flyway','liquibase','/config/','/db/','/security/','/auth/','docker','compose','lockfile','package.json','pom.xml')): return True
     return False
 
