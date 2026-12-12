@@ -184,7 +184,8 @@ the deployment host before connecting. Host key checking is always strict.
 
 ## Usage
 
-Copy a template from [`examples/`](examples/) into the application repository:
+Copy a template from [`examples/phase16/`](examples/phase16/) into the
+application repository:
 
 | Example | Purpose |
 | --- | --- |
@@ -194,8 +195,12 @@ Copy a template from [`examples/`](examples/) into the application repository:
 | `rollback-production.yaml` | Manual production rollback |
 | `sync-deployment-record.yaml` | Reconcile a deployment record without redeploying |
 
-Replace the example image name, language versions, working directories, port,
-health path, and pinned SHA before use. The examples README describes the
+The examples are pinned to `v0.7.0-rc.4`
+(`c0c809478ee9159abec3231ff3fbba70e555cf92`). Replace that SHA with the current
+release on every `uses:` line, and add `package-manager` (plus
+`package-manager-version` unless it is `npm`) to `ci-node.yaml` calls. Also
+replace the example image name, language versions, working directories, port,
+and health path before use. The examples README describes the
 recommended onboarding order. Start with `policy: ci-only`, `records: false`,
 and `force-full: true`, then enable delivery after the target host and
 deployment records are registered in platform-infra.
@@ -288,5 +293,7 @@ Podman. The deployment executor on the target host uses Docker Compose.
 | [platform-infra](https://github.com/Rizz404/platform-infra) | Ansible provisioning, deployment runtime, and deployment records |
 | [lrc-translate](https://github.com/Rizz404/lrc-translate) | Go and React consumer with `automatic` delivery |
 | [portfolio-api](https://github.com/Rizz404/portfolio-api) | Java and Spring Boot consumer with `automatic` delivery |
+| [inventory-api](https://github.com/Rizz404/inventory-api) | Go consumer with PostgreSQL (goose) and `automatic` delivery |
+| [inventory-web](https://github.com/Rizz404/inventory-web) | Stateless React consumer with `automatic` delivery |
 | [platform-serverless-lab](https://github.com/Rizz404/platform-serverless-lab) | Stateless Go consumer using CI and container build only |
 | [centralized-monitoring-deployment](https://github.com/Rizz404/centralized-monitoring-deployment) | Monitoring for the deployed applications |
