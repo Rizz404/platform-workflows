@@ -104,6 +104,7 @@ tool's own exit code and is never retried.
 | Trivy dependency and image vulnerability scan | Uses the cached database; skipped with a warning only when no database exists at all |
 | Trivy secret scan | Needs no database, so it never depends on the outage |
 | Dependency install, `go mod download`, `docker push` | Fails after the retries |
+| SSH to the deployment host | Retried only while the TCP connection is never established (the host received nothing); a dropped connection, an authentication error or a host-side failure is never retried |
 | Artifact attestation (Sigstore) | Fails after the retries, because `verify.py` requires it before any deploy |
 
 A skipped check never hides a finding: if the audit or scan runs and reports a
