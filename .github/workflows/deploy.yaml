@@ -50,6 +50,15 @@ jobs:
           RELEASE_WORKFLOW_ID: ${{ vars.CD_RELEASE_WORKFLOW_ID }}
           SIGNER_SHA: ${{ job.workflow_sha }}
         run: python3 scripts/release/verify.py
+      - name: Checkout deployment request script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .platform-release
+          sparse-checkout: /scripts/release/ssh-request.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Send restricted request
         id: ssh
         shell: bash
@@ -115,7 +124,9 @@ jobs:
             test -z "$METADATA"
             jq -n --arg op "$OPERATION" '{operation:$op}' > "$dir/request"
           fi
-          ssh -T -p "$PORT" -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 "platform-cd@$HOST" < "$dir/request" > "$dir/result"
+          # Retried only while TCP never connects; once connected the host may be acting on the request.
+          bash "$GITHUB_WORKSPACE/.platform-release/scripts/release/ssh-request.sh" "$dir/request" "$dir/result" -- \
+            -T -p "$PORT" -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 "platform-cd@$HOST"
           result=$(jq -ce --arg app "$APPLICATION" --arg target "$TARGET" 'select(.schema_version==1 and .status=="verified" and .application==$app and .environment==$target and (.release|type=="object"))' "$dir/result")
           if [[ "$OPERATION" == stage || "$OPERATION" == promote ]]; then
             jq -e --argjson release "$METADATA" --argjson order "$RELEASE_ORDER" '.release==$release and .release_order==$order' "$dir/result" > /dev/null
