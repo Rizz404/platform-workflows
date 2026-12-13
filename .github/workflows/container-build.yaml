@@ -49,7 +49,7 @@ jobs:
   container:
     name: Container Build & Security
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     outputs:
       image-tag: ${{ steps.metadata.outputs.image-tag }}
@@ -97,7 +97,36 @@ jobs:
           format: table
           exit-code: "1"
 
+      # Checked out after the secret scan so a caller file at this path cannot hide from it.
+      - name: Checkout platform scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .platform-ci
+          sparse-checkout: /scripts/ci/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Get current date
+        id: date
+        run: echo "date=$(date +%F)" >> "$GITHUB_OUTPUT"
+      - name: Restore Trivy database cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.cache/trivy
+          key: trivy-db-${{ steps.date.outputs.date }}
+          restore-keys: trivy-db-
+      # Retries the downloads and keeps the cached databases when the mirrors are down.
+      - name: Prepare vulnerability database
+        id: trivy-db
+        env:
+          TRIVY_CACHE_DIR: ${{ github.workspace }}/.cache/trivy
+          WITH_JAVA_DB: "true"
+        run: bash .platform-ci/scripts/ci/prepare-trivy-db.sh
+
       - name: Generate vulnerability report
+        if: steps.trivy-db.outputs.ready == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
@@ -107,6 +136,7 @@ jobs:
           output: trivy-report.json
           exit-code: "0"
           skip-setup-trivy: true
+          cache: false
 
       - name: Generate SBOM
         if: github.event_name != 'pull_request'
@@ -118,18 +148,21 @@ jobs:
           output: sbom.cdx.json
           exit-code: "0"
           skip-setup-trivy: true
+          cache: false
 
+      # Without any vulnerability database only the vulnerability half is skipped; image secrets are still scanned.
       - name: Enforce vulnerability policy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
           image-ref: ${{ steps.metadata.outputs.image-tag }}
-          scanners: vuln,secret
+          scanners: ${{ steps.trivy-db.outputs.ready == 'true' && 'vuln,secret' || 'secret' }}
           severity: HIGH,CRITICAL
           ignore-unfixed: false
           format: table
           exit-code: "1"
           skip-setup-trivy: true
+          cache: false
 
       - name: Docker runtime smoke test
         if: ${{ inputs.smoke-compose-file == '' }}
@@ -263,7 +296,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          docker push "$IMAGE_TAG" | tee "${RUNNER_TEMP}/container-push.log"
+          python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/ci/transient.py" --label "docker push" --delays 20,40 --on-unreachable fail -- \
+            docker push "$IMAGE_TAG" | tee "${RUNNER_TEMP}/container-push.log"
 
           digest="$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}) size: [0-9]+.*/\1/p' "${RUNNER_TEMP}/container-push.log" | tail -n 1)"
 
