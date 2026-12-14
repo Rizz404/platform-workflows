@@ -90,6 +90,7 @@ jobs:
       contents: read
       actions: read
       attestations: read
+      id-token: write
     uses: Rizz404/platform-workflows/.github/workflows/delivery.yaml@c0c809478ee9159abec3231ff3fbba70e555cf92
     with:
       policy: ci-only
