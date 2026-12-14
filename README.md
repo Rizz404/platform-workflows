@@ -165,11 +165,16 @@ promotion uses the release that is currently active in staging.
 
 | Environment | Secrets | Variables |
 | --- | --- | --- |
-| `staging`, `production` | `CD_SSH_KEY` (unencrypted private key), `CD_KNOWN_HOSTS` | Environment-specific overrides of the variables above, if needed |
+| `staging`, `production` | `CD_SSH_KEY` (unencrypted private key), `CD_KNOWN_HOSTS` | Environment-specific overrides of the variables above, if needed; optional `CD_TS_CLIENT_ID`, `CD_TS_AUDIENCE`, `CD_TS_HOST` |
 | `deployment-records` | `CD_APP_PRIVATE_KEY` | `CD_APP_CLIENT_ID`, `CD_INFRA_OWNER`, `CD_INFRA_REPOSITORY`, `CD_BOT_LOGIN` |
 
 `deploy.yaml` validates the SSH key format and that `CD_KNOWN_HOSTS` contains
 the deployment host before connecting. Host key checking is always strict.
+
+When `CD_TS_CLIENT_ID` is set, the runner joins the tailnet as `tag:ci` through
+Tailscale workload identity federation (OIDC, no stored secret) and connects to
+`CD_TS_HOST`. The host key is still verified against the `CD_HOST` entry in
+`CD_KNOWN_HOSTS`. Unset `CD_TS_CLIENT_ID` to fall back to the public address.
 
 ### Caller requirements
 

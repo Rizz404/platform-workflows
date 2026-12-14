@@ -29,6 +29,7 @@ jobs:
       contents: read
       actions: read
       attestations: read
+      id-token: write
     environment: ${{ inputs.target }}
     outputs:
       evidence: ${{ steps.ssh.outputs.evidence }}
@@ -50,6 +51,14 @@ jobs:
           RELEASE_WORKFLOW_ID: ${{ vars.CD_RELEASE_WORKFLOW_ID }}
           SIGNER_SHA: ${{ job.workflow_sha }}
         run: python3 scripts/release/verify.py
+      - name: Join tailnet
+        if: vars.CD_TS_CLIENT_ID != ''
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ vars.CD_TS_CLIENT_ID }}
+          audience: ${{ vars.CD_TS_AUDIENCE }}
+          tags: tag:ci
+          ping: ${{ vars.CD_TS_HOST }}
       - name: Send restricted request
         id: ssh
         shell: bash
@@ -60,6 +69,8 @@ jobs:
           RELEASE_ORDER: ${{ steps.verify.outputs.release_order }}
           APPLICATION: ${{ vars.CD_APPLICATION }}
           HOST: ${{ vars.CD_HOST }}
+          TS_CLIENT_ID: ${{ vars.CD_TS_CLIENT_ID }}
+          TS_HOST: ${{ vars.CD_TS_HOST }}
           PORT: ${{ vars.CD_PORT }}
           GH_TOKEN: ${{ github.token }}
           KEY: ${{ secrets.CD_SSH_KEY }}
@@ -70,7 +81,12 @@ jobs:
             staging:stage|staging:status|production:promote|production:rollback|production:status) ;;
             *) exit 1 ;;
           esac
+          connect_host="$HOST"
+          if [[ -n "$TS_CLIENT_ID" ]]; then
+            connect_host="$TS_HOST"
+          fi
           [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
+          [[ "$connect_host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
           [[ "$PORT" =~ ^[0-9]+$ ]]
           if [[ -z "$KEY" ]]; then
             echo "::error::CD_SSH_KEY is empty"
@@ -115,7 +131,7 @@ jobs:
             test -z "$METADATA"
             jq -n --arg op "$OPERATION" '{operation:$op}' > "$dir/request"
           fi
-          ssh -T -p "$PORT" -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 "platform-cd@$HOST" < "$dir/request" > "$dir/result"
+          ssh -T -p "$PORT" -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlias="$lookup_host" -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 "platform-cd@$connect_host" < "$dir/request" > "$dir/result"
           result=$(jq -ce --arg app "$APPLICATION" --arg target "$TARGET" 'select(.schema_version==1 and .status=="verified" and .application==$app and .environment==$target and (.release|type=="object"))' "$dir/result")
           if [[ "$OPERATION" == stage || "$OPERATION" == promote ]]; then
             jq -e --argjson release "$METADATA" --argjson order "$RELEASE_ORDER" '.release==$release and .release_order==$order' "$dir/result" > /dev/null
