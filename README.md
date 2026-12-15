@@ -174,7 +174,10 @@ the deployment host before connecting. Host key checking is always strict.
 When `CD_TS_CLIENT_ID` is set, the runner joins the tailnet as `tag:ci` through
 Tailscale workload identity federation (OIDC, no stored secret) and connects to
 `CD_TS_HOST`. The host key is still verified against the `CD_HOST` entry in
-`CD_KNOWN_HOSTS`. Unset `CD_TS_CLIENT_ID` to fall back to the public address.
+`CD_KNOWN_HOSTS`. If joining the tailnet fails or `CD_TS_HOST` is unreachable,
+the job falls back to `CD_HOST` with a warning. The path is chosen before the
+request is sent and the request is never retried, so a deployment cannot run
+twice. Unset `CD_TS_CLIENT_ID` to always use the public address.
 
 ### Caller requirements
 
