@@ -87,7 +87,9 @@ jobs:
           [[ "$PORT" =~ ^[0-9]+$ ]]
 
           # Pick the path before sending the request; the request itself is never retried.
-          reachable() { timeout 10 bash -c ': > "/dev/tcp/$1/$2"' _ "$1" "$2" 2>/dev/null; }
+          probe() { : > "/dev/tcp/$1/$2"; }
+          export -f probe
+          reachable() { timeout 10 bash -c "probe $1 $2" 2>/dev/null; }
           connect_host="$HOST"
           if [[ "$TS_OUTCOME" == success ]]; then
             [[ "$TS_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
