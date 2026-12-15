@@ -52,7 +52,9 @@ jobs:
           SIGNER_SHA: ${{ job.workflow_sha }}
         run: python3 scripts/release/verify.py
       - name: Join tailnet
+        id: tailnet
         if: vars.CD_TS_CLIENT_ID != ''
+        continue-on-error: true
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
         with:
           oauth-client-id: ${{ vars.CD_TS_CLIENT_ID }}
@@ -69,7 +71,7 @@ jobs:
           RELEASE_ORDER: ${{ steps.verify.outputs.release_order }}
           APPLICATION: ${{ vars.CD_APPLICATION }}
           HOST: ${{ vars.CD_HOST }}
-          TS_CLIENT_ID: ${{ vars.CD_TS_CLIENT_ID }}
+          TS_OUTCOME: ${{ steps.tailnet.outcome }}
           TS_HOST: ${{ vars.CD_TS_HOST }}
           PORT: ${{ vars.CD_PORT }}
           GH_TOKEN: ${{ github.token }}
@@ -81,13 +83,23 @@ jobs:
             staging:stage|staging:status|production:promote|production:rollback|production:status) ;;
             *) exit 1 ;;
           esac
-          connect_host="$HOST"
-          if [[ -n "$TS_CLIENT_ID" ]]; then
-            connect_host="$TS_HOST"
-          fi
           [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
-          [[ "$connect_host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
           [[ "$PORT" =~ ^[0-9]+$ ]]
+
+          # Pick the path before sending the request; the request itself is never retried.
+          reachable() { timeout 10 bash -c ': > "/dev/tcp/$1/$2"' _ "$1" "$2" 2>/dev/null; }
+          connect_host="$HOST"
+          if [[ "$TS_OUTCOME" == success ]]; then
+            [[ "$TS_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
+            if reachable "$TS_HOST" "$PORT"; then
+              connect_host="$TS_HOST"
+            else
+              echo "::warning::Tailnet host $TS_HOST:$PORT unreachable; falling back to $HOST"
+            fi
+          elif [[ "$TS_OUTCOME" == failure ]]; then
+            echo "::warning::Could not join the tailnet; falling back to $HOST"
+          fi
+          echo "Connecting through $connect_host"
           if [[ -z "$KEY" ]]; then
             echo "::error::CD_SSH_KEY is empty"
             exit 1
