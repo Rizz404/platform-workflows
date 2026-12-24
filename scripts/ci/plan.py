@@ -1,8 +1,11 @@
-"""Conservative classifier; only reviewed modifications can use the fast path."""
+"""Conservative classifier; only reviewed changes can skip work."""
 import json, os, re, subprocess, sys
 
 # Dependency manifests and lockfiles of every supported ecosystem, matched on the file name.
 DEPENDENCY_FILES=re.compile(r'(package(-lock)?\.json|bun\.lockb?|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|\.yarnrc\.yml|\.npmrc|go\.(mod|sum|work(\.sum)?)|pom\.xml|(build|settings)\.gradle(\.kts)?|gradle\.(lockfile|properties)|composer\.(json|lock)|pyproject\.toml|(uv|poetry|Pipfile)\.lock|Pipfile|requirements[^/]*\.txt|pubspec\.(yaml|lock)|.*\.(cs|fs|vb)proj|packages\.lock\.json|Directory\.(Packages|Build)\.props|global\.json)',re.IGNORECASE)
+# Always part of the application, whatever the caller's non-app-paths say.
+ALWAYS_APP=re.compile(r'\.github/workflows/.*|(.*/)?(Dockerfile[^/]*|[^/]*\.Dockerfile|\.dockerignore|\.gitignore|\.gitattributes|(docker-)?compose[^/]*\.ya?ml)',re.IGNORECASE)
+FILE_MODES=('100644','100755')
 
 def requires_container(changes, patterns, force_full=False):
     if force_full or not changes or not patterns: return True
@@ -13,23 +16,86 @@ def requires_container(changes, patterns, force_full=False):
         if any(x in path.lower() for x in ('migration','schema','flyway','liquibase','/config/','/db/','/security/','/auth/','docker','compose','lockfile','package.json','pom.xml')): return True
     return False
 
+def affects_app(changes, patterns):
+    """changes holds (old mode, new mode, status, path); only plain files on an allowed path are skippable."""
+    if not changes or not patterns: return True
+    rules=[re.compile(p) for p in patterns]
+    for old,new,status,path in changes:
+        plain={'M':old==new and new in FILE_MODES,'A':new in FILE_MODES,'D':old in FILE_MODES}.get(status,False)
+        if not plain or not any(r.fullmatch(path) for r in rules): return True
+        if ALWAYS_APP.fullmatch(path) or DEPENDENCY_FILES.fullmatch(path.rsplit('/',1)[-1]): return True
+    return False
+
+def git(cwd,*args):
+    return subprocess.check_output(['git',*args],cwd=cwd).decode('utf-8')
+
+def merge_base_side(cwd):
+    parents=git(cwd,'rev-list','--parents','-n','1','HEAD').split()
+    if len(parents)!=3: raise ValueError('expected PR merge commit')
+    return parents[1]
+
+def raw_changes(cwd,old,new):
+    fields=git(cwd,'diff-tree','-r','-z','--no-renames','--ignore-submodules=none',old,new).split('\0')
+    if fields.pop()!='' or len(fields)%2: raise ValueError('invalid diff')
+    changes=[]
+    for meta,path in zip(fields[::2],fields[1::2]):
+        old_mode,new_mode,_,_,status=meta.lstrip(':').split(' ')
+        changes.append((old_mode,new_mode,status,path))
+    return changes
+
+def gh_api(path):
+    return json.loads(subprocess.check_output(['gh','api',path],timeout=60))
+
+def baseline_sha(cwd,env,api):
+    """Head of the newest push run on main whose baseline job succeeded and that HEAD contains."""
+    repo=env['GITHUB_REPOSITORY']
+    workflow=env['GITHUB_WORKFLOW_REF'].split('@')[0].rsplit('/',1)[1]
+    for run in api(f'repos/{repo}/actions/workflows/{workflow}/runs?branch=main&event=push&per_page=100')['workflow_runs']:
+        sha=run['head_sha']
+        if not re.fullmatch(r'[0-9a-f]{40}',sha): raise ValueError('invalid run SHA')
+        if subprocess.run(['git','merge-base','--is-ancestor',sha,'HEAD'],cwd=cwd,capture_output=True).returncode: continue
+        jobs=api(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100")['jobs']
+        if any(j['name']==env['BASELINE_JOB'] and j['conclusion']=='success' for j in jobs): return sha
+    raise ValueError('no successful baseline run')
+
+def app_changed(cwd,env,api=gh_api):
+    if env['FORCE_FULL']!='false': return True
+    patterns=json.loads(env['NON_APP_PATHS'])
+    if not isinstance(patterns,list) or not all(isinstance(p,str) for p in patterns): raise ValueError('invalid path policy')
+    if not patterns: return True
+    event=env['GITHUB_EVENT_NAME']
+    if event=='pull_request':
+        return affects_app(raw_changes(cwd,merge_base_side(cwd),'HEAD'),patterns)
+    # A re-run on main is how an operator forces a redeploy.
+    if event!='push' or env['GITHUB_REF']!='refs/heads/main' or env['GITHUB_RUN_ATTEMPT']!='1': return True
+    base=baseline_sha(cwd,env,api)
+    # Every commit since the baseline, not only the net diff: a failed release must not be skipped.
+    commits=git(cwd,'rev-list','--first-parent',base+'..HEAD').split()
+    if not commits or git(cwd,'rev-parse',commits[-1]+'^1').strip()!=base: raise ValueError('baseline is not on the main history')
+    return any(affects_app(raw_changes(cwd,commit+'^1',commit),patterns) for commit in commits)
+
 def main():
     required=True
     try:
         if os.environ['GITHUB_EVENT_NAME']=='pull_request' and os.environ['FORCE_FULL']=='false':
             cwd=sys.argv[1]
-            parents=subprocess.check_output(['git','rev-list','--parents','-n','1','HEAD'],cwd=cwd,text=True).split()
-            if len(parents)!=3: raise ValueError('expected PR merge commit')
-            summary=subprocess.check_output(['git','diff','--summary','--no-renames',parents[1],parents[0]],cwd=cwd)
+            base=merge_base_side(cwd)
+            summary=git(cwd,'diff','--summary','--no-renames',base,'HEAD')
             if summary: raise ValueError('structural or mode changes')
-            raw=subprocess.check_output(['git','diff','--name-status','-z','--no-renames',parents[1],parents[0]],cwd=cwd)
-            fields=raw.decode('utf-8').split('\0'); assert fields[-1]==''; fields.pop()
+            fields=git(cwd,'diff','--name-status','-z','--no-renames',base,'HEAD').split('\0'); assert fields[-1]==''; fields.pop()
             if len(fields)%2: raise ValueError('invalid diff')
             patterns=json.loads(os.environ['FAST_PATHS'])
             if not isinstance(patterns,list) or not all(isinstance(p,str) for p in patterns): raise ValueError('invalid path policy')
             required=requires_container(list(zip(fields[::2],fields[1::2])),patterns)
     except (KeyError,ValueError,AssertionError,UnicodeError,re.error,subprocess.SubprocessError):
         print('Classification uncertain; require full validation')
+    changed=True
+    try:
+        changed=app_changed(sys.argv[1],os.environ)
+    except Exception as error:
+        print(f'Could not prove the change is non-app; run everything ({type(error).__name__}: {error})')
+    print(f'container-required={str(required).lower()} app-changed={str(changed).lower()}')
     with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as f:
         f.write('required='+str(required).lower()+'\n')
+        f.write('app_changed='+str(changed).lower()+'\n')
 if __name__=='__main__': main()

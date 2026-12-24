@@ -17,25 +17,32 @@ concurrency:
 jobs:
   plan:
     name: PR validation plan
-    if: github.event_name == 'pull_request'
     permissions:
       contents: read
+      actions: read
     uses: Rizz404/platform-workflows/.github/workflows/pr-plan.yaml@c0c809478ee9159abec3231ff3fbba70e555cf92
     with:
       force-full: true
       fast-paths: "[]"
+      non-app-paths: "[]"
 
   backend:
     name: Backend
+    needs: plan
+    if: ${{ !cancelled() }}
     uses: Rizz404/platform-workflows/.github/workflows/ci-go.yaml@c0c809478ee9159abec3231ff3fbba70e555cf92
     with:
+      skip: ${{ needs.plan.result == 'success' && needs.plan.outputs.app-changed == 'false' }}
       go-version: "1.27.3"
       working-directory: backend
 
   frontend:
     name: Frontend
+    needs: plan
+    if: ${{ !cancelled() }}
     uses: Rizz404/platform-workflows/.github/workflows/ci-node.yaml@c0c809478ee9159abec3231ff3fbba70e555cf92
     with:
+      skip: ${{ needs.plan.result == 'success' && needs.plan.outputs.app-changed == 'false' }}
       node-version: "26.13.1"
       working-directory: frontend
       run-lint: true
@@ -43,7 +50,11 @@ jobs:
 
   source-security:
     name: Source Security
+    needs: plan
+    if: ${{ !cancelled() }}
     uses: Rizz404/platform-workflows/.github/workflows/source-security.yaml@c0c809478ee9159abec3231ff3fbba70e555cf92
+    with:
+      secrets-only: ${{ needs.plan.result == 'success' && needs.plan.outputs.app-changed == 'false' }}
 
   container:
     name: Container
@@ -53,11 +64,8 @@ jobs:
           needs.backend.result == 'success' &&
           needs.frontend.result == 'success' &&
           needs.source-security.result == 'success' &&
-          ((github.event_name == 'pull_request' &&
-            needs.plan.result == 'success' &&
-            needs.plan.outputs.container-required == 'true') ||
-           (github.event_name != 'pull_request' &&
-            needs.plan.result == 'skipped')) }}
+          needs.plan.result == 'success' &&
+          (github.event_name != 'pull_request' || needs.plan.outputs.container-required == 'true') }}
     permissions:
       contents: read
       attestations: write
@@ -86,6 +94,7 @@ jobs:
       plan-result: ${{ needs.plan.result }}
       container-required: ${{ needs.plan.outputs.container-required }}
       container-result: ${{ needs.container.result }}
+      app-changed: ${{ needs.plan.outputs.app-changed }}
 
   delivery:
     name: Delivery

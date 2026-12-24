@@ -27,6 +27,10 @@ on:
         description: Run the test script
         type: boolean
         default: true
+      skip:
+        description: Skip the job without changing its check name (non-app change)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,6 +38,7 @@ permissions:
 jobs:
   ci:
     name: Node.js CI
+    if: ${{ !cancelled() && !inputs.skip }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
