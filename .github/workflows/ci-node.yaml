@@ -52,6 +52,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Checkout platform scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .platform-ci
+          sparse-checkout: /scripts/ci/transient.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Validate package manager inputs and lockfile
         run: |
           case "$PACKAGE_MANAGER" in
@@ -111,11 +121,12 @@ jobs:
       - name: Install dependencies
         run: |
           case "$PACKAGE_MANAGER" in
-            npm) npm ci ;;
-            bun) bun install --frozen-lockfile ;;
-            pnpm) pnpm install --frozen-lockfile ;;
-            yarn) yarn install --immutable ;;
+            npm) install=(npm ci) ;;
+            bun) install=(bun install --frozen-lockfile) ;;
+            pnpm) install=(pnpm install --frozen-lockfile) ;;
+            yarn) install=(yarn install --immutable) ;;
           esac
+          python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/ci/transient.py" --label "$PACKAGE_MANAGER install" --delays 15,30 --attempt-timeout 240 --on-unreachable fail -- "${install[@]}"
 
       - name: Run lint
         if: inputs.run-lint
@@ -128,14 +139,16 @@ jobs:
       - name: Build application
         run: $PACKAGE_MANAGER run build
 
+      # Skipped with a warning only when the advisory service is unreachable; real findings still fail.
       - name: Audit dependencies
         run: |
           case "$PACKAGE_MANAGER" in
-            npm) npm audit --audit-level=high ;;
-            bun) bun audit --audit-level=high ;;
-            pnpm) pnpm audit --audit-level high ;;
-            yarn) yarn npm audit --all --recursive --severity high ;;
+            npm) audit=(npm audit --audit-level=high) ;;
+            bun) audit=(bun audit --audit-level=high) ;;
+            pnpm) audit=(pnpm audit --audit-level high) ;;
+            yarn) audit=(yarn npm audit --all --recursive --severity high) ;;
           esac
+          python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/ci/transient.py" --label "$PACKAGE_MANAGER audit" --delays 30,60 --attempt-timeout 60 -- "${audit[@]}"
 
       # Whole working tree, so lint --fix or a build that rewrites tracked files fails the job.
       - name: Verify working tree unchanged

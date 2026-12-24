@@ -32,6 +32,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Checkout platform scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .platform-ci
+          sparse-checkout: /scripts/ci/transient.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
@@ -40,7 +50,7 @@ jobs:
           cache-dependency-path: ${{ inputs.working-directory }}/go.sum
 
       - name: Download dependencies
-        run: go mod download
+        run: python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/ci/transient.py" --label "go mod download" --delays 15,30 --attempt-timeout 240 --on-unreachable fail -- go mod download
 
       - name: Verify dependencies
         run: go mod verify
@@ -62,8 +72,9 @@ jobs:
       - name: Build application
         run: go build ./...
 
+      # Skipped with a warning only when the tool or vulnerability database is unreachable; real findings still fail.
       - name: Audit dependencies
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+        run: python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/ci/transient.py" --label govulncheck --delays 30,60 --attempt-timeout 120 -- go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
       # Whole working tree, so a formatter or generator that rewrites tracked files fails the job.
       - name: Verify working tree unchanged

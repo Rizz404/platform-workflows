@@ -64,4 +64,5 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts/release -p 'test_*.py' -v
           python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
-          python3 -m py_compile scripts/release/record.py scripts/release/verify.py scripts/ci/plan.py
+          python3 -m py_compile scripts/release/record.py scripts/release/verify.py scripts/ci/plan.py scripts/ci/transient.py
+          bash -n scripts/ci/prepare-trivy-db.sh scripts/release/ssh-request.sh

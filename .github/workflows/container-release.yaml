@@ -77,7 +77,7 @@ jobs:
     needs: build
     if: inputs.publish && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
 
     permissions:
       contents: read
@@ -85,7 +85,7 @@ jobs:
       attestations: write
 
     outputs:
-      attestation-id: ${{ steps.sign.outputs.attestation-id }}
+      attestation-id: ${{ steps.sign.outputs.attestation-id || steps.sign2.outputs.attestation-id || steps.sign3.outputs.attestation-id }}
 
     steps:
       - name: Validate published image identity
@@ -105,8 +105,40 @@ jobs:
           echo "name=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
+      # Sigstore occasionally answers 5xx. Attestation is required to deploy, so retry and never skip:
+      # the last attempt is the only one allowed to fail the job.
       - name: Generate signed build provenance
         id: sign
+        continue-on-error: true
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ steps.subject.outputs.name }}
+          subject-digest: ${{ steps.subject.outputs.digest }}
+          push-to-registry: false
+          create-storage-record: false
+
+      - name: Wait before attestation retry 1
+        if: steps.sign.outcome == 'failure'
+        run: sleep 30
+
+      - name: Generate signed build provenance (retry 1)
+        id: sign2
+        if: steps.sign.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ steps.subject.outputs.name }}
+          subject-digest: ${{ steps.subject.outputs.digest }}
+          push-to-registry: false
+          create-storage-record: false
+
+      - name: Wait before attestation retry 2
+        if: steps.sign.outcome == 'failure' && steps.sign2.outcome == 'failure'
+        run: sleep 60
+
+      - name: Generate signed build provenance (retry 2)
+        id: sign3
+        if: steps.sign.outcome == 'failure' && steps.sign2.outcome == 'failure'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
           subject-name: ${{ steps.subject.outputs.name }}
@@ -116,8 +148,8 @@ jobs:
 
       - name: Record attestation
         env:
-          ATTESTATION_ID: ${{ steps.sign.outputs.attestation-id }}
-          ATTESTATION_URL: ${{ steps.sign.outputs.attestation-url }}
+          ATTESTATION_ID: ${{ steps.sign.outputs.attestation-id || steps.sign2.outputs.attestation-id || steps.sign3.outputs.attestation-id }}
+          ATTESTATION_URL: ${{ steps.sign.outputs.attestation-url || steps.sign2.outputs.attestation-url || steps.sign3.outputs.attestation-url }}
         run: |
           set -euo pipefail
 

@@ -89,6 +89,28 @@ that file, never a separate workflow. Every `ci-*` workflow must:
 Planned ecosystems, one per release when a repository needs them: Python
 (uv, pip, poetry), Flutter/Dart, Java with Gradle, .NET, and PHP/Composer.
 
+### Third-party outages
+
+Calls to services outside this repository are retried (three attempts, about
+five minutes at most) by [`scripts/ci/transient.py`](scripts/ci/transient.py).
+An attempt counts as an outage only when its output matches a network error
+(timeout, connection refused or reset, DNS failure, HTTP 429 or 5xx) or when it
+hangs past its time limit. Anything else, including real findings, keeps the
+tool's own exit code and is never retried.
+
+| Step | When the service stays unreachable |
+| --- | --- |
+| `npm`/`bun`/`pnpm`/`yarn audit`, `govulncheck` | Skipped with a `::warning::` and a line in the job summary |
+| Trivy dependency and image vulnerability scan | Uses the cached database; skipped with a warning only when no database exists at all |
+| Trivy secret scan | Needs no database, so it never depends on the outage |
+| Dependency install, `go mod download`, `docker push` | Fails after the retries |
+| SSH to the deployment host | Retried only while the TCP connection is never established (the host received nothing); a dropped connection, an authentication error or a host-side failure is never retried |
+| Artifact attestation (Sigstore) | Fails after the retries, because `verify.py` requires it before any deploy |
+
+A skipped check never hides a finding: if the audit or scan runs and reports a
+vulnerability, the job fails. Look for `skipped` warnings in the run summary,
+since a green run with one means that check did not happen.
+
 ### Container validation
 
 `container-build.yaml` tags the image as `<image-name>:<commit-sha>` and fails on
@@ -259,7 +281,7 @@ incompatible schema changes require operator maintenance on the host.
 ```text
 .github/workflows/   Reusable workflows and this repository's own validation
 examples/            Copy-ready caller workflows
-scripts/ci/          Pull request classifier and tests
+scripts/ci/          Pull request classifier, third-party retry helper, Trivy database preparation, and tests
 scripts/release/     Release metadata, verification, and record scripts with tests
 tests/fixtures/      Go, Node.js (npm, Bun, pnpm, Yarn), Java, and Compose fixtures for regression runs
 ```
@@ -288,6 +310,7 @@ On every pull request and push to `main`, this repository runs:
 | `regression-languages.yaml` | `ci-node.yaml` (npm, Bun, pnpm, Yarn), `ci-java.yaml`, and a Trivy lockfile parsing check against the fixtures |
 | `regression-standalone.yaml` | `ci-go.yaml` and a standalone container smoke test |
 | `regression-compose.yaml` | Container smoke test with Compose dependencies |
+| `regression-transient.yaml` | Audit skipped on a dead registry, install still failing, Trivy skipping without a database, secret scan still failing |
 
 ## Runtime Compatibility
 
