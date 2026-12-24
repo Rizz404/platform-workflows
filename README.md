@@ -256,9 +256,9 @@ application repository:
 | `rollback-production.yaml` | Manual production rollback |
 | `sync-deployment-record.yaml` | Reconcile a deployment record without redeploying |
 
-The examples are pinned to `v0.7.0-rc.4`
-(`c0c809478ee9159abec3231ff3fbba70e555cf92`). Replace that SHA with the current
-release on every `uses:` line, and add `package-manager` (plus
+The examples are pinned to `v0.10.0`
+(`e46bcef2fe4f3cd099d37bb0acf90fe393e66088`). Use the current release on every
+`uses:` line, and add `package-manager` (plus
 `package-manager-version` unless it is `npm`) to `ci-node.yaml` calls. Also
 replace the example image name, language versions, working directories, port,
 and health path before use. The examples README describes the
@@ -291,8 +291,8 @@ jobs:
 ### Versioning
 
 Releases are tagged (`vMAJOR.MINOR.PATCH`). Callers reference the commit SHA
-of a reviewed tag rather than the tag name. The current release, `v0.8.0`,
-resolves to `4fec5145f857693915572528db4294e679e4adee`.
+of a reviewed tag rather than the tag name. The current release, `v0.10.0`,
+resolves to `e46bcef2fe4f3cd099d37bb0acf90fe393e66088`.
 
 ## Operational Recovery
 
