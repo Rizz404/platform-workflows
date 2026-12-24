@@ -9,6 +9,60 @@ Application repositories call these workflows through `workflow_call` and stay
 responsible for their own code, tests, dependency definitions, Dockerfile,
 health endpoints, and runtime configuration.
 
+## Implementing CI/CD From This Repository
+
+Start here when asked to "implement CI/CD from platform-workflows", whether you
+were given this repository's URL or a local clone. The request names the
+application to work on; if it does not, use the current project. Do not change
+this repository.
+
+**Ask before implementing.** Every application differs, so do not go straight
+from the request to editing files.
+
+1. **Inspect, read-only.** Compare a local clone of this repository with
+   `origin/main` first, because it may be outdated. In the application, check
+   the stack and versions, lockfiles, tests, Dockerfile, health endpoint,
+   database, existing workflows, and any current deployment.
+2. **Choose a path** and read only the documents for it:
+
+   | Situation | Read |
+   | --- | --- |
+   | Docker Compose server with the shared runtime installed | [Server onboarding](docs/onboarding/server.md) |
+   | New server, or one without the shared runtime | [Server setup](docs/server-setup.md), then server onboarding |
+   | PaaS such as Vercel | [PaaS onboarding](docs/onboarding/paas.md) |
+   | CI without deployment | [CI-only onboarding](docs/onboarding/ci-only.md) |
+   | Stack other than Go + React + SQLite, or a package manager other than npm | Also [stack notes](docs/onboarding/stack.md) |
+
+3. **Report and ask.** Summarize what you found, what differs from the
+   templates, and what is unsupported. Then ask about everything the
+   repository does not answer:
+   - deployment path, target host, domain, and ports;
+   - delivery policy (`ci-only`, `manual`, or `automatic`) and deployment records;
+   - registry and image name;
+   - existing CI, deployment triggers, or production data that must be kept;
+   - missing prerequisites, such as tests, a health endpoint, or a Dockerfile:
+     add them, or stop there?
+
+   Offer a recommended answer for each question. Do not ask what the code
+   already shows, and never ask for secret values in chat.
+4. **Propose a plan** listing the files to change and the manual steps left to
+   the owner. Wait for explicit approval.
+5. **Implement in stages** on a new branch, starting with `policy: ci-only`,
+   `records: false`, and `force-full: true`. Copy callers from
+   [`examples/phase16/`](examples/phase16/) and replace `__PLATFORM_SHA__`
+   with the commit SHA of the [latest stable release](#versioning).
+6. **Ask again** before each push, pull request, merge, GitHub settings or
+   secret change, server change, and production deployment, unless the approved
+   plan already covers it. If something differs from the documents along the
+   way, stop and ask instead of guessing.
+
+The server path keeps staging and production of one application on the same
+host. It supports Go, Node.js, and Java (Maven), with SQLite, PostgreSQL (Flyway
+or goose), or no database. Anything else needs platform work first; propose
+`ci-only` or ask. That path also needs access to the private `platform-infra`
+repository. The documents are written in Indonesian. If they disagree with the
+workflows or examples in this repository, the workflows and examples win.
+
 ## Architecture
 
 ```text
@@ -256,9 +310,8 @@ application repository:
 | `rollback-production.yaml` | Manual production rollback |
 | `sync-deployment-record.yaml` | Reconcile a deployment record without redeploying |
 
-The examples are pinned to `v0.10.0`
-(`e46bcef2fe4f3cd099d37bb0acf90fe393e66088`). Use the current release on every
-`uses:` line, and add `package-manager` (plus
+Replace `__PLATFORM_SHA__` on every `uses:` line with the commit SHA of the
+[latest stable release](#versioning), and add `package-manager` (plus
 `package-manager-version` unless it is `npm`) to `ci-node.yaml` calls. Also
 replace the example image name, language versions, working directories, port,
 and health path before use. The examples README describes the
@@ -271,13 +324,13 @@ Minimal Go service with CI only:
 ```yaml
 jobs:
   backend:
-    uses: Rizz404/platform-workflows/.github/workflows/ci-go.yaml@<reviewed-sha>
+    uses: Rizz404/platform-workflows/.github/workflows/ci-go.yaml@__PLATFORM_SHA__
     with:
       go-version: "1.27.5"
 
   container:
     needs: backend
-    uses: Rizz404/platform-workflows/.github/workflows/container-build.yaml@<reviewed-sha>
+    uses: Rizz404/platform-workflows/.github/workflows/container-build.yaml@__PLATFORM_SHA__
     with:
       image-name: docker.io/<namespace>/<image>
       container-port: 8080
@@ -291,8 +344,13 @@ jobs:
 ### Versioning
 
 Releases are tagged (`vMAJOR.MINOR.PATCH`). Callers reference the commit SHA
-of a reviewed tag rather than the tag name. The current release, `v0.10.0`,
-resolves to `e46bcef2fe4f3cd099d37bb0acf90fe393e66088`.
+of a reviewed tag rather than the tag name or `main`. Always look up the latest
+stable release instead of copying a version from documentation or another
+repository:
+
+```sh
+gh api repos/Rizz404/platform-workflows/tags --jq '[.[] | select(.name | contains("-") | not)][0] | .name + " " + .commit.sha'
+```
 
 ## Operational Recovery
 
@@ -311,6 +369,7 @@ incompatible schema changes require operator maintenance on the host.
 
 ```text
 .github/workflows/   Reusable workflows and this repository's own validation
+docs/                Onboarding guides per deployment path and server setup
 examples/            Copy-ready caller workflows
 scripts/ci/          Pull request classifier, third-party retry helper, Trivy database preparation, and tests
 scripts/release/     Release metadata, verification, and record scripts with tests

@@ -17,7 +17,7 @@ concurrency:
 jobs:
   staging-status:
     if: github.ref == 'refs/heads/main'
-    uses: Rizz404/platform-workflows/.github/workflows/deploy.yaml@e46bcef2fe4f3cd099d37bb0acf90fe393e66088
+    uses: Rizz404/platform-workflows/.github/workflows/deploy.yaml@__PLATFORM_SHA__
     with:
       operation: status
       target: staging
@@ -28,7 +28,7 @@ jobs:
   promote:
     needs: staging-status
     if: github.ref == 'refs/heads/main' && needs.staging-status.result == 'success'
-    uses: Rizz404/platform-workflows/.github/workflows/deploy.yaml@e46bcef2fe4f3cd099d37bb0acf90fe393e66088
+    uses: Rizz404/platform-workflows/.github/workflows/deploy.yaml@__PLATFORM_SHA__
     with:
       operation: promote
       target: production
@@ -40,7 +40,7 @@ jobs:
   record:
     needs: promote
     if: needs.promote.result == 'success'
-    uses: Rizz404/platform-workflows/.github/workflows/deployment-record.yaml@e46bcef2fe4f3cd099d37bb0acf90fe393e66088
+    uses: Rizz404/platform-workflows/.github/workflows/deployment-record.yaml@__PLATFORM_SHA__
     with:
       evidence: ${{ needs.promote.outputs.evidence }}
     secrets:
