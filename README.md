@@ -57,7 +57,7 @@ from the request to editing files.
    way, stop and ask instead of guessing.
 
 The server path keeps staging and production of one application on the same
-host. It supports Go, Node.js, and Java (Maven), with SQLite, PostgreSQL (Flyway
+host. It supports Go, Node.js, Java (Maven), and PHP (Composer), with SQLite, PostgreSQL (Flyway
 or goose), or no database. Anything else needs platform work first; propose
 `ci-only` or ask. That path also needs access to the private `platform-infra`
 repository. The documents are written in Indonesian. If they disagree with the
@@ -68,7 +68,7 @@ workflows or examples in this repository, the workflows and examples win.
 ```text
 Application repository (.github/workflows/ci.yaml)
   ├─ pr-plan.yaml            classify changes (container validation, non-app changes)
-  ├─ ci-go / ci-node / ci-java
+  ├─ ci-go / ci-node / ci-java / ci-php
   ├─ source-security.yaml    Trivy secret and dependency scan
   ├─ container-release.yaml  build, scan, SBOM, smoke test, publish, attest, metadata
   ├─ ci-gate.yaml            single required status check
@@ -90,6 +90,7 @@ workflow's own commit (`job.workflow_sha`).
 | [`ci-go.yaml`](.github/workflows/ci-go.yaml) | `go mod download`/`verify`, `gofmt` check, `go vet`, `go test -cover`, `go build`, `govulncheck`, and a whole-working-tree drift check |
 | [`ci-node.yaml`](.github/workflows/ci-node.yaml) | Frozen install, optional `lint` and `test` scripts, `build`, high-severity audit, and a whole-working-tree drift check, for npm, Bun, pnpm, or Yarn 4 (see [Node.js package managers](#nodejs-package-managers)) |
 | [`ci-java.yaml`](.github/workflows/ci-java.yaml) | `./mvnw -B -ntp verify` with the Maven Wrapper and a whole-working-tree drift check |
+| [`ci-php.yaml`](.github/workflows/ci-php.yaml) | `composer validate --strict`, install from `composer.lock`, optional Vite build (`node-version`), the `lint` and `test` Composer scripts, `composer audit`, and a whole-working-tree drift check |
 | [`source-security.yaml`](.github/workflows/source-security.yaml) | Trivy filesystem scan for secrets and HIGH/CRITICAL dependency vulnerabilities |
 | [`pr-plan.yaml`](.github/workflows/pr-plan.yaml) | Decides whether a pull request requires container validation, and whether a change affects the application |
 | [`container-build.yaml`](.github/workflows/container-build.yaml) | Buildx image build, Trivy secret/vulnerability scan, CycloneDX SBOM, runtime smoke test, and optional Docker Hub publishing |
@@ -141,7 +142,7 @@ that file, never a separate workflow. Every `ci-*` workflow must:
    `scripts/ci/plan.py` and a case in `scripts/ci/test_plan.py`.
 
 Planned ecosystems, one per release when a repository needs them: Python
-(uv, pip, poetry), Flutter/Dart, Java with Gradle, .NET, and PHP/Composer.
+(uv, pip, poetry), Flutter/Dart, Java with Gradle, and .NET.
 
 ### Third-party outages
 
@@ -154,10 +155,10 @@ tool's own exit code and is never retried.
 
 | Step | When the service stays unreachable |
 | --- | --- |
-| `npm`/`bun`/`pnpm`/`yarn audit`, `govulncheck` | Skipped with a `::warning::` and a line in the job summary |
+| `npm`/`bun`/`pnpm`/`yarn audit`, `composer audit`, `govulncheck` | Skipped with a `::warning::` and a line in the job summary |
 | Trivy dependency and image vulnerability scan | Uses the cached database; skipped with a warning only when no database exists at all |
 | Trivy secret scan | Needs no database, so it never depends on the outage |
-| Dependency install, `go mod download`, `docker push` | Fails after the retries |
+| Dependency install (including `composer install`), `go mod download`, `docker push` | Fails after the retries |
 | SSH to the deployment host | Retried only while the TCP connection is never established (the host received nothing); a dropped connection, an authentication error or a host-side failure is never retried |
 | Artifact attestation (Sigstore) | Fails after the retries, because `verify.py` requires it before any deploy |
 
@@ -306,6 +307,7 @@ application repository:
 | --- | --- |
 | `go-node-ci.yaml` | Go backend and Node.js frontend CI with delivery |
 | `java-ci.yaml` | Java (Maven) CI with delivery |
+| `php-ci.yaml` | PHP (Composer) and Node.js CI with delivery |
 | `deploy-production.yaml` | Manual production promotion of the staged release |
 | `rollback-production.yaml` | Manual production rollback |
 | `sync-deployment-record.yaml` | Reconcile a deployment record without redeploying |
@@ -373,7 +375,7 @@ docs/                Onboarding guides per deployment path and server setup
 examples/            Copy-ready caller workflows
 scripts/ci/          Pull request classifier, third-party retry helper, Trivy database preparation, and tests
 scripts/release/     Release metadata, verification, and record scripts with tests
-tests/fixtures/      Go, Node.js (npm, Bun, pnpm, Yarn), Java, and Compose fixtures for regression runs
+tests/fixtures/      Go, Node.js (npm, Bun, pnpm, Yarn), Java, PHP, and Compose fixtures for regression runs
 ```
 
 ## Testing
@@ -397,7 +399,7 @@ On every pull request and push to `main`, this repository runs:
 | Workflow | Checks |
 | --- | --- |
 | `validate.yaml` | actionlint and the Python unit tests |
-| `regression-languages.yaml` | `ci-node.yaml` (npm, Bun, pnpm, Yarn), `ci-java.yaml`, and a Trivy lockfile parsing check against the fixtures |
+| `regression-languages.yaml` | `ci-node.yaml` (npm, Bun, pnpm, Yarn), `ci-java.yaml`, `ci-php.yaml`, and a Trivy lockfile parsing check against the fixtures |
 | `regression-standalone.yaml` | `ci-go.yaml` and a standalone container smoke test |
 | `regression-compose.yaml` | Container smoke test with Compose dependencies |
 | `regression-transient.yaml` | Audit skipped on a dead registry, install still failing, Trivy skipping without a database, secret scan still failing |

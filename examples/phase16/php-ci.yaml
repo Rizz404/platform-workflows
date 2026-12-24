@@ -1,0 +1,122 @@
+name: Continuous Integration
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'platform-cd' }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  plan:
+    name: PR validation plan
+    permissions:
+      contents: read
+      actions: read
+    uses: Rizz404/platform-workflows/.github/workflows/pr-plan.yaml@__PLATFORM_SHA__
+    with:
+      force-full: true
+      fast-paths: "[]"
+      non-app-paths: "[]"
+
+  # The app needs "lint" and "test" scripts in composer.json, and "lint", "test" and "build"
+  # scripts in package.json. node-version makes the backend build the Vite manifest its tests read;
+  # the frontend job covers the JavaScript checks and the npm audit.
+  backend:
+    name: Backend
+    needs: plan
+    if: ${{ !cancelled() }}
+    uses: Rizz404/platform-workflows/.github/workflows/ci-php.yaml@__PLATFORM_SHA__
+    with:
+      skip: ${{ needs.plan.result == 'success' && needs.plan.outputs.app-changed == 'false' }}
+      php-version: "8.4"
+      extensions: intl
+      node-version: "26.13.1"
+      working-directory: .
+
+  frontend:
+    name: Frontend
+    needs: plan
+    if: ${{ !cancelled() }}
+    uses: Rizz404/platform-workflows/.github/workflows/ci-node.yaml@__PLATFORM_SHA__
+    with:
+      skip: ${{ needs.plan.result == 'success' && needs.plan.outputs.app-changed == 'false' }}
+      node-version: "26.13.1"
+      working-directory: .
+      run-lint: true
+      run-tests: true
+
+  source-security:
+    name: Source Security
+    needs: plan
+    if: ${{ !cancelled() }}
+    uses: Rizz404/platform-workflows/.github/workflows/source-security.yaml@__PLATFORM_SHA__
+    with:
+      secrets-only: ${{ needs.plan.result == 'success' && needs.plan.outputs.app-changed == 'false' }}
+
+  container:
+    name: Container
+    needs: [plan, backend, frontend, source-security]
+    if: >-
+      ${{ !cancelled() &&
+          needs.backend.result == 'success' &&
+          needs.frontend.result == 'success' &&
+          needs.source-security.result == 'success' &&
+          needs.plan.result == 'success' &&
+          (github.event_name != 'pull_request' || needs.plan.outputs.container-required == 'true') }}
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    uses: Rizz404/platform-workflows/.github/workflows/container-release.yaml@__PLATFORM_SHA__
+    with:
+      image-name: docker.io/example-org/example-app
+      context: .
+      dockerfile: Dockerfile
+      container-port: 8080
+      health-path: /up
+      publish: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      registry-username: ${{ vars.DOCKERHUB_USERNAME }}
+    secrets:
+      registry-token: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.DOCKERHUB_TOKEN || '' }}
+
+  test:
+    name: Build and Test
+    needs: [plan, backend, frontend, source-security, container]
+    if: ${{ always() }}
+    permissions: {}
+    uses: Rizz404/platform-workflows/.github/workflows/ci-gate.yaml@__PLATFORM_SHA__
+    with:
+      language-results: '["${{ needs.backend.result }}","${{ needs.frontend.result }}"]'
+      security-result: ${{ needs.source-security.result }}
+      plan-result: ${{ needs.plan.result }}
+      container-required: ${{ needs.plan.outputs.container-required }}
+      container-result: ${{ needs.container.result }}
+      app-changed: ${{ needs.plan.outputs.app-changed }}
+
+  delivery:
+    name: Delivery
+    needs: [container, test]
+    if: >-
+      ${{ !cancelled() &&
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          needs.container.result == 'success' &&
+          needs.test.result == 'success' }}
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+      id-token: write
+    uses: Rizz404/platform-workflows/.github/workflows/delivery.yaml@__PLATFORM_SHA__
+    with:
+      policy: ci-only
+      metadata: ${{ needs.container.outputs.metadata }}
+      records: false

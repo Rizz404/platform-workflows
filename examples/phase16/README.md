@@ -12,6 +12,7 @@ applications using the shared delivery platform.
 | --------------------------- | --------------------------- |
 | go-node-ci.yaml             | Go and Node.js CI           |
 | java-ci.yaml                | Java Maven CI               |
+| php-ci.yaml                 | PHP and Node.js CI          |
 | deploy-production.yaml      | Manual production promotion |
 | rollback-production.yaml    | Production recovery         |
 | sync-deployment-record.yaml | Record reconciliation       |
