@@ -29,6 +29,7 @@ jobs:
       contents: read
       actions: read
       attestations: read
+      id-token: write
     environment: ${{ inputs.target }}
     outputs:
       evidence: ${{ steps.ssh.outputs.evidence }}
@@ -59,6 +60,16 @@ jobs:
           sparse-checkout: /scripts/release/ssh-request.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      - name: Join tailnet
+        id: tailnet
+        if: vars.CD_TS_CLIENT_ID != ''
+        continue-on-error: true
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ vars.CD_TS_CLIENT_ID }}
+          audience: ${{ vars.CD_TS_AUDIENCE }}
+          tags: tag:ci
+          ping: ${{ vars.CD_TS_HOST }}
       - name: Send restricted request
         id: ssh
         shell: bash
@@ -69,6 +80,8 @@ jobs:
           RELEASE_ORDER: ${{ steps.verify.outputs.release_order }}
           APPLICATION: ${{ vars.CD_APPLICATION }}
           HOST: ${{ vars.CD_HOST }}
+          TS_OUTCOME: ${{ steps.tailnet.outcome }}
+          TS_HOST: ${{ vars.CD_TS_HOST }}
           PORT: ${{ vars.CD_PORT }}
           GH_TOKEN: ${{ github.token }}
           KEY: ${{ secrets.CD_SSH_KEY }}
@@ -81,6 +94,23 @@ jobs:
           esac
           [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
           [[ "$PORT" =~ ^[0-9]+$ ]]
+
+          # Pick the path before sending the request; the request itself is never retried.
+          probe() { : > "/dev/tcp/$1/$2"; }
+          export -f probe
+          reachable() { timeout 10 bash -c "probe $1 $2" 2>/dev/null; }
+          connect_host="$HOST"
+          if [[ "$TS_OUTCOME" == success ]]; then
+            [[ "$TS_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
+            if reachable "$TS_HOST" "$PORT"; then
+              connect_host="$TS_HOST"
+            else
+              echo "::warning::Tailnet host $TS_HOST:$PORT unreachable; falling back to $HOST"
+            fi
+          elif [[ "$TS_OUTCOME" == failure ]]; then
+            echo "::warning::Could not join the tailnet; falling back to $HOST"
+          fi
+          echo "Connecting through $connect_host"
           if [[ -z "$KEY" ]]; then
             echo "::error::CD_SSH_KEY is empty"
             exit 1
@@ -126,7 +156,7 @@ jobs:
           fi
           # Retried only while TCP never connects; once connected the host may be acting on the request.
           bash "$GITHUB_WORKSPACE/.platform-release/scripts/release/ssh-request.sh" "$dir/request" "$dir/result" -- \
-            -T -p "$PORT" -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 "platform-cd@$HOST"
+            -T -p "$PORT" -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlias="$lookup_host" -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 "platform-cd@$connect_host"
           result=$(jq -ce --arg app "$APPLICATION" --arg target "$TARGET" 'select(.schema_version==1 and .status=="verified" and .application==$app and .environment==$target and (.release|type=="object"))' "$dir/result")
           if [[ "$OPERATION" == stage || "$OPERATION" == promote ]]; then
             jq -e --argjson release "$METADATA" --argjson order "$RELEASE_ORDER" '.release==$release and .release_order==$order' "$dir/result" > /dev/null

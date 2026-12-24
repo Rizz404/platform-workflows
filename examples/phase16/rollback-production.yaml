@@ -7,6 +7,7 @@ permissions:
   contents: read
   actions: read
   attestations: read
+  id-token: write
 
 concurrency:
   group: platform-cd
