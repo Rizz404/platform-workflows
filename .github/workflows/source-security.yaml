@@ -1,9 +1,15 @@
 name: Source security
 on:
   workflow_call:
+    inputs:
+      secrets-only:
+        description: Scan for secrets and skip the dependency scan (non-app change)
+        type: boolean
+        default: false
 jobs:
   scan:
     name: Filesystem security scan
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -24,6 +30,7 @@ jobs:
           exit-code: '1'
       # Checked out after the secret scan so a caller file at this path cannot hide from it.
       - name: Checkout platform scripts
+        if: ${{ !inputs.secrets-only }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ job.workflow_repository }}
@@ -33,9 +40,11 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Get current date
+        if: ${{ !inputs.secrets-only }}
         id: date
         run: echo "date=$(date +%F)" >> "$GITHUB_OUTPUT"
       - name: Restore Trivy database cache
+        if: ${{ !inputs.secrets-only }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.cache/trivy
@@ -44,12 +53,13 @@ jobs:
       # Retries the download and keeps the cached database when the mirrors are down.
       - name: Prepare vulnerability database
         id: trivy-db
+        if: ${{ !inputs.secrets-only }}
         env:
           TRIVY_CACHE_DIR: ${{ github.workspace }}/.cache/trivy
         run: bash .platform-ci/scripts/ci/prepare-trivy-db.sh
       # Skipped with a warning only when no database exists at all; findings still fail the job.
       - name: Scan source dependencies
-        if: steps.trivy-db.outputs.ready == 'true'
+        if: ${{ !inputs.secrets-only && steps.trivy-db.outputs.ready == 'true' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           scan-type: fs

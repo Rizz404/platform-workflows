@@ -32,7 +32,7 @@ applications using the shared delivery platform.
 3. Configure the actual image repository, port and health path.
 4. Configure registry credentials.
 5. Use the same reviewed platform commit SHA in all callers.
-6. Keep force-full enabled and fast-paths empty initially.
+6. Keep force-full enabled and fast-paths and non-app-paths empty initially.
 7. Keep delivery policy ci-only and records disabled.
 8. Open a pull request and validate all required jobs.
 9. Register required checks before enabling optimized PR validation.

@@ -17,6 +17,10 @@ on:
       container-result:
         type: string
         required: true
+      app-changed:
+        description: The plan's app-changed output; only "false" allows skipped tests and container
+        type: string
+        default: ''
 jobs:
   gate:
     name: Required validation
@@ -30,15 +34,22 @@ jobs:
           PLAN: ${{ inputs.plan-result }}
           REQUIRED: ${{ inputs.container-required }}
           CONTAINER: ${{ inputs.container-result }}
+          APP_CHANGED: ${{ inputs.app-changed }}
         shell: bash
         run: |
           set -euo pipefail
-          jq -e 'type=="array" and length>0 and all(.[]; .=="success")' <<< "$LANGUAGES" >/dev/null
           test "$SECURITY" = success
+          if [[ "$APP_CHANGED" == false ]]; then
+            test "$PLAN" = success
+            jq -e 'type=="array" and length>0 and all(.[]; .=="success" or .=="skipped")' <<< "$LANGUAGES" >/dev/null
+            case "$CONTAINER" in success|skipped) exit 0 ;; *) exit 1 ;; esac
+          fi
+          jq -e 'type=="array" and length>0 and all(.[]; .=="success")' <<< "$LANGUAGES" >/dev/null
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             test "$PLAN" = success
             case "$REQUIRED:$CONTAINER" in true:success|false:skipped|false:success) ;; *) exit 1 ;; esac
           else
-            test "$PLAN" = skipped
+            # Callers that plan only pull requests report skipped here.
+            test "$PLAN" = skipped || [[ "$PLAN:$APP_CHANGED" == success:true ]]
             test "$CONTAINER" = success
           fi

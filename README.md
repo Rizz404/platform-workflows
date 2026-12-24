@@ -13,7 +13,7 @@ health endpoints, and runtime configuration.
 
 ```text
 Application repository (.github/workflows/ci.yaml)
-  ├─ pr-plan.yaml            classify PR changes (pull requests only)
+  ├─ pr-plan.yaml            classify changes (container validation, non-app changes)
   ├─ ci-go / ci-node / ci-java
   ├─ source-security.yaml    Trivy secret and dependency scan
   ├─ container-release.yaml  build, scan, SBOM, smoke test, publish, attest, metadata
@@ -37,7 +37,7 @@ workflow's own commit (`job.workflow_sha`).
 | [`ci-node.yaml`](.github/workflows/ci-node.yaml) | Frozen install, optional `lint` and `test` scripts, `build`, high-severity audit, and a whole-working-tree drift check, for npm, Bun, pnpm, or Yarn 4 (see [Node.js package managers](#nodejs-package-managers)) |
 | [`ci-java.yaml`](.github/workflows/ci-java.yaml) | `./mvnw -B -ntp verify` with the Maven Wrapper and a whole-working-tree drift check |
 | [`source-security.yaml`](.github/workflows/source-security.yaml) | Trivy filesystem scan for secrets and HIGH/CRITICAL dependency vulnerabilities |
-| [`pr-plan.yaml`](.github/workflows/pr-plan.yaml) | Decides whether a pull request requires container validation |
+| [`pr-plan.yaml`](.github/workflows/pr-plan.yaml) | Decides whether a pull request requires container validation, and whether a change affects the application |
 | [`container-build.yaml`](.github/workflows/container-build.yaml) | Buildx image build, Trivy secret/vulnerability scan, CycloneDX SBOM, runtime smoke test, and optional Docker Hub publishing |
 | [`container-release.yaml`](.github/workflows/container-release.yaml) | `container-build.yaml` plus signed build provenance (`actions/attest`) and release metadata generation |
 | [`ci-gate.yaml`](.github/workflows/ci-gate.yaml) | Fail-closed aggregate check over language, security, plan, and container results |
@@ -132,7 +132,38 @@ manifests, and any classification error always require full validation.
 
 Configure the always-running gate job (the job that calls `ci-gate.yaml`) as the
 required status check. Do not require the conditionally skipped container job
-directly. Pushes to `main` always run the complete job set.
+directly.
+
+### Non-app changes
+
+`non-app-paths` is a JSON array of regular expressions (full match on the
+repository path) for files that no build, test, lint, or deploy step reads.
+When every change matches, `pr-plan.yaml` sets the `app-changed` output to
+`false`: tests, the dependency scan, the container, and delivery are skipped,
+while the plan, the secret scan, and the gate still run.
+
+- Anything else gives `app-changed=true`: the default `[]`, `force-full: true`,
+  a path outside the list, symlinks, submodules, mode changes, workflows,
+  Dockerfiles, `.dockerignore`, `.gitignore`, `.gitattributes`, Compose files,
+  dependency manifests, invalid JSON, or any classification error.
+- On a pull request the merge commit is compared with its base.
+- On a push to `main`, every first-parent commit since the newest successful
+  `baseline-job` (default `Delivery / production / Deploy or recover`) is
+  checked, so a failed release is never skipped. A repository without delivery
+  sets `baseline-job` to a job that proves the commit was validated.
+- "Re-run all jobs" on `main` always runs everything. Use it to redeploy the
+  current head after a skipped run.
+- A rolled back production stays rolled back: a later non-app merge does not
+  deploy.
+
+The caller's plan job needs `contents: read` and `actions: read`, and must run
+on both pull requests and pushes. Skip inside the reusable workflows with
+`skip` (`ci-*.yaml`) and `secrets-only` (`source-security.yaml`), never with
+`if` on the calling job: the required check name would disappear. Pass
+`app-changed` to `ci-gate.yaml`. Do not use `paths` or `paths-ignore` triggers,
+because required checks would stay pending.
+
+To turn skipping off for one repository, set `force-full: true`.
 
 ### Release metadata and verification
 
@@ -311,6 +342,7 @@ On every pull request and push to `main`, this repository runs:
 | `regression-standalone.yaml` | `ci-go.yaml` and a standalone container smoke test |
 | `regression-compose.yaml` | Container smoke test with Compose dependencies |
 | `regression-transient.yaml` | Audit skipped on a dead registry, install still failing, Trivy skipping without a database, secret scan still failing |
+| `regression-skip.yaml` | Skipped language jobs keep their check names, the secret-only scan and gate pass, and old plan callers still start |
 
 ## Runtime Compatibility
 

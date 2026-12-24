@@ -8,11 +8,16 @@ on:
       working-directory:
         type: string
         default: "."
+      skip:
+        description: Skip the job without changing its check name (non-app change)
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   java:
     name: Java CI
+    if: ${{ !cancelled() && !inputs.skip }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:

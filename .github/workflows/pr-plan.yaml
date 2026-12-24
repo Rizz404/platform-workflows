@@ -8,22 +8,33 @@ on:
       force-full:
         type: boolean
         default: true
+      non-app-paths:
+        description: JSON array of regular expressions for files that no build, test or deploy reads
+        type: string
+        default: '[]'
+      baseline-job:
+        description: Job that must have succeeded in an earlier push run on main to compare against it
+        type: string
+        default: Delivery / production / Deploy or recover
     outputs:
       container-required:
         value: ${{ jobs.plan.outputs.container-required }}
+      app-changed:
+        value: ${{ jobs.plan.outputs.app-changed }}
 jobs:
   plan:
     name: Classify changes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      contents: read
+    # No permissions block: requesting actions: read here would stop callers that grant only contents: read
+    # from starting. The caller sets them; without actions: read, main keeps running everything.
     outputs:
       container-required: ${{ steps.classify.outputs.required }}
+      app-changed: ${{ steps.classify.outputs.app_changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
           persist-credentials: false
           path: source
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -36,4 +47,7 @@ jobs:
         env:
           FAST_PATHS: ${{ inputs.fast-paths }}
           FORCE_FULL: ${{ inputs.force-full }}
+          NON_APP_PATHS: ${{ inputs.non-app-paths }}
+          BASELINE_JOB: ${{ inputs.baseline-job }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 platform/scripts/ci/plan.py source
