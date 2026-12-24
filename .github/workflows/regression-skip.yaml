@@ -59,6 +59,14 @@ jobs:
       java-version: "25"
       working-directory: tests/fixtures/java-app
 
+  php:
+    name: Skipped PHP
+    uses: ./.github/workflows/ci-php.yaml
+    with:
+      skip: true
+      php-version: "8.4"
+      working-directory: tests/fixtures/php-app
+
   security:
     name: Secrets Only
     uses: ./.github/workflows/source-security.yaml
@@ -67,12 +75,12 @@ jobs:
 
   gate:
     name: Skip Gate Regression
-    needs: [go, node, java, security]
+    needs: [go, node, java, php, security]
     if: ${{ always() }}
     permissions: {}
     uses: ./.github/workflows/ci-gate.yaml
     with:
-      language-results: '["${{ needs.go.result }}","${{ needs.node.result }}","${{ needs.java.result }}"]'
+      language-results: '["${{ needs.go.result }}","${{ needs.node.result }}","${{ needs.java.result }}","${{ needs.php.result }}"]'
       security-result: ${{ needs.security.result }}
       plan-result: success
       container-required: ${{ 'true' }}
@@ -81,7 +89,7 @@ jobs:
 
   verify:
     name: Skipped Check Names
-    needs: [plan-old, plan-new, go, node, java, security, gate]
+    needs: [plan-old, plan-new, go, node, java, php, security, gate]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -91,16 +99,16 @@ jobs:
       - name: Assert results and check names
         env:
           GH_TOKEN: ${{ github.token }}
-          RESULTS: ${{ needs.go.result }} ${{ needs.node.result }} ${{ needs.java.result }}
+          RESULTS: ${{ needs.go.result }} ${{ needs.node.result }} ${{ needs.java.result }} ${{ needs.php.result }}
           PASSED: ${{ needs.plan-old.result }} ${{ needs.plan-new.result }} ${{ needs.security.result }} ${{ needs.gate.result }}
           APP_CHANGED: ${{ needs.plan-old.outputs.app-changed }}
         run: |
           set -euo pipefail
-          test "$RESULTS" = "skipped skipped skipped"
+          test "$RESULTS" = "skipped skipped skipped skipped"
           test "$PASSED" = "success success success success"
           test "$APP_CHANGED" = true
           jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100")
-          for name in "Skipped Go / Go CI" "Skipped Node / Node.js CI" "Skipped Java / Java CI"; do
+          for name in "Skipped Go / Go CI" "Skipped Node / Node.js CI" "Skipped Java / Java CI" "Skipped PHP / PHP CI"; do
             jq -e --arg name "$name" '[.jobs[] | select(.name == $name and .conclusion == "skipped")] | length == 1' <<< "$jobs" >/dev/null \
               || { echo "Missing skipped check: $name" >&2; jq -r '.jobs[] | "\(.name): \(.conclusion)"' <<< "$jobs"; exit 1; }
           done

@@ -1,0 +1,14 @@
+{
+    "name": "platform/php-regression",
+    "description": "Fixture for the reusable PHP CI workflow.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.4",
+        "psr/log": "^3.0"
+    },
+    "scripts": {
+        "lint": "php -l artisan && php -l test.php",
+        "test": "php test.php"
+    }
+}

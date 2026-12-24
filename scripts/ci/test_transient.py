@@ -33,6 +33,17 @@ class TestClassify(unittest.TestCase):
             ("error: POST http://registry/-/npm/v1/security/advisories/bulk - 404", "failed"),
             ("FAIL: TestSomething", "failed"),
             ("npm error code E404", "failed"),
+            # Recorded from Composer 2.11, which wraps messages at 80 columns.
+            ("  curl error 6 while downloading https://repo.nope.invalid/packages.json: Cou  \n  ld not resolve host: repo.nope.invalid", "unreachable"),
+            ("  curl error 7 while downloading https://packagist.org/api/security-advisorie  \n  s/: Failed to connect to packagist.org:443 after 0 ms: Could not connect to  \n   server", "unreachable"),
+            ("    Failed to download a/b from dist: curl error 6 while downloading https://dist.nope.invalid/b.zip: Could not resolve host: dist.nope.invalid", "unreachable"),
+            ('  The "http://127.0.0.1:8123/503/packages.json" file could not be downloaded   \n  (HTTP/1.1 503 Service Unavailable)', "unreachable"),
+            ('  The "https://packagist.org/api/security-advisories/" file could not be downloaded (HTTP/2 502 )', "unreachable"),
+            ('  The "https://repo.packagist.org/p2/a/b.json" file could not be downloaded (HTTP/2 404 )', "failed"),
+            ("curl error 60 while downloading https://repo.example/packages.json: SSL certificate problem", "failed"),
+            ("Found 6 security vulnerability advisories affecting 1 package:\n| Title | Denial of service bypasses the rate limit |", "findings"),
+            ("Found 1 security vulnerability advisory affecting 1 package:\ncurl error 28 while downloading", "findings"),
+            ("No security vulnerability advisories found.\nFound 1 abandoned package:\n| swiftmailer/swiftmailer | rate limit |", "findings"),
         ]:
             with self.subTest(text=text):
                 self.assertEqual(classify(text), expected)

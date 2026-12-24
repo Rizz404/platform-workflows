@@ -1,0 +1,135 @@
+name: Reusable PHP CI
+
+on:
+  workflow_call:
+    inputs:
+      php-version:
+        description: PHP version
+        type: string
+        required: true
+      extensions:
+        description: Comma-separated PHP extensions to add
+        type: string
+        default: ""
+      working-directory:
+        description: Directory containing composer.json
+        type: string
+        default: "."
+      node-version:
+        description: Node.js version; when set, npm ci and npm run build run before the tests (Vite manifest)
+        type: string
+        default: ""
+      run-lint:
+        description: Run the Composer lint script
+        type: boolean
+        default: true
+      run-tests:
+        description: Run the Composer test script
+        type: boolean
+        default: true
+      skip:
+        description: Skip the job without changing its check name (non-app change)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  php:
+    name: PHP CI
+    if: ${{ !cancelled() && !inputs.skip }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+
+    env:
+      # Composer kills scripts after 300 seconds by default; the job timeout is the limit here.
+      COMPOSER_PROCESS_TIMEOUT: "0"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Checkout platform scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .platform-ci
+          sparse-checkout: /scripts/ci/transient.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Require lockfile
+        run: |
+          if [ ! -f composer.lock ]; then
+            echo "Missing composer.lock" >&2
+            exit 1
+          fi
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ inputs.php-version }}
+          extensions: ${{ inputs.extensions }}
+          coverage: none
+          tools: composer:v2
+        env:
+          fail-fast: true
+
+      # --strict also fails when composer.lock is out of date with composer.json.
+      - name: Validate composer.json and composer.lock
+        run: composer validate --strict
+
+      # shortcut: the Composer cache is not saved between runs; add a cache step when install time hurts.
+      - name: Install dependencies
+        env:
+          # Keeps Composer from wrapping the error lines that transient.py matches.
+          COLUMNS: "400"
+        run: python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/ci/transient.py" --label "composer install" --delays 15,30 --attempt-timeout 240 --on-unreachable fail -- composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Prepare Laravel environment
+        run: |
+          if [ -f artisan ]; then
+            cp .env.example .env
+            php artisan key:generate
+          fi
+
+      - name: Set up Node.js
+        if: inputs.node-version != ''
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
+
+      - name: Build frontend assets
+        if: inputs.node-version != ''
+        run: |
+          python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/ci/transient.py" --label "npm install" --delays 15,30 --attempt-timeout 240 --on-unreachable fail -- npm ci
+          npm run build
+
+      - name: Run lint
+        if: inputs.run-lint
+        run: composer run lint
+
+      - name: Run tests
+        if: inputs.run-tests
+        run: composer run test
+
+      # Skipped with a warning only when the advisory service is unreachable; real findings still fail.
+      - name: Audit dependencies
+        env:
+          COLUMNS: "400"
+        run: python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/ci/transient.py" --label "composer audit" --delays 30,60 --attempt-timeout 60 -- composer audit
+
+      # Whole working tree, so a formatter or build that rewrites tracked files fails the job.
+      - name: Verify working tree unchanged
+        run: git diff --exit-code

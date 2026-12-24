@@ -42,6 +42,10 @@ NETWORK = re.compile(
             r"TOOMANYREQUESTS",
             r"rate limit",
             r"unexpected status( code)? (429|5\d\d)",
+            # Composer. It wraps long messages, so match the start of them; HTTP/2 has no reason phrase.
+            r"curl error (5|6|7|16|18|28|35|52|55|56|92)\b",
+            r"Could not resolve host",
+            r"\(HTTP/[\d.]+ (429|5\d\d)\b",
         ]
     ),
     re.IGNORECASE,
@@ -49,7 +53,8 @@ NETWORK = re.compile(
 
 # A tool that reports vulnerabilities did reach its service, whatever else it printed.
 FINDINGS = re.compile(
-    r"\b\d+ vulnerabilit(y|ies)\b|vulnerabilit(y|ies) found|# npm audit report|Vulnerability #\d+|\bSeverity:",
+    r"\b\d+ vulnerabilit(y|ies)\b|vulnerabilit(y|ies) found|# npm audit report|Vulnerability #\d+|\bSeverity:"
+    r"|\b\d+ (ignored )?security vulnerability advisor(y|ies)\b|\bFound \d+ (ignored )?abandoned packages?\b",
     re.IGNORECASE,
 )
 

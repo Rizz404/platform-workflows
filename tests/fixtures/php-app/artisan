@@ -1,0 +1,10 @@
+<?php
+
+// Stands in for Laravel's artisan so the workflow's Laravel step is exercised.
+if (($argv[1] ?? '') !== 'key:generate') {
+    fwrite(STDERR, "unsupported command\n");
+    exit(1);
+}
+
+$env = __DIR__.'/.env';
+file_put_contents($env, preg_replace('/^APP_KEY=.*$/m', 'APP_KEY=base64:fixture', file_get_contents($env)));
