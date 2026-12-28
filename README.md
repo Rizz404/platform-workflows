@@ -101,6 +101,12 @@ workflow's own commit (`job.workflow_sha`).
 | [`rollback.yaml`](.github/workflows/rollback.yaml) | Manual production rollback to the previous verified release |
 | [`deployment-record.yaml`](.github/workflows/deployment-record.yaml) | Opens and merges a protected pull request in the infrastructure repository with verified deployment evidence |
 
+`source-security.yaml` accepts an optional `runner` input (default `ubuntu-24.04`)
+that sets `runs-on`. Point it at a self-hosted runner only from a private
+repository. The runner needs Linux with bash, git, curl, tar and python3; Docker
+and sudo are not needed. The other reusable workflows always run on
+GitHub-hosted runners.
+
 All third-party actions are pinned to full commit SHAs. Dependabot keeps them
 updated weekly.
 
