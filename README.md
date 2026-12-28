@@ -104,8 +104,9 @@ workflow's own commit (`job.workflow_sha`).
 `source-security.yaml` accepts an optional `runner` input (default `ubuntu-24.04`)
 that sets `runs-on`. Point it at a self-hosted runner only from a private
 repository. The runner needs Linux with bash, git, curl, tar and python3; Docker
-and sudo are not needed. The other reusable workflows always run on
-GitHub-hosted runners.
+and sudo are not needed. Preinstall the Trivy version named in the workflow to
+skip its download. The other reusable workflows always run on GitHub-hosted
+runners.
 
 All third-party actions are pinned to full commit SHAs. Dependabot keeps them
 updated weekly.

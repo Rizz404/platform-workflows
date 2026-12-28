@@ -18,10 +18,20 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+    env:
+      SCANNER_VERSION: 0.70.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Detect preinstalled Trivy
+        id: trivy
+        run: |
+          installed=false
+          if [ "$(trivy --version 2>/dev/null | sed -n 's/^Version: //p')" = "$SCANNER_VERSION" ]; then
+            installed=true
+          fi
+          echo "installed=$installed" >> "$GITHUB_OUTPUT"
       # Needs no vulnerability database, so it never depends on the database being reachable.
       - name: Scan repository for secrets
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
@@ -32,6 +42,9 @@ jobs:
           format: json
           output: /dev/null
           exit-code: '1'
+          version: v${{ env.SCANNER_VERSION }}
+          skip-setup-trivy: ${{ steps.trivy.outputs.installed }}
+          cache: ${{ runner.environment == 'github-hosted' }}
       # Checked out after the secret scan so a caller file at this path cannot hide from it.
       - name: Checkout platform scripts
         if: ${{ !inputs.secrets-only }}
@@ -47,8 +60,9 @@ jobs:
         if: ${{ !inputs.secrets-only }}
         id: date
         run: echo "date=$(date +%F)" >> "$GITHUB_OUTPUT"
+      # A self-hosted runner keeps the database in its tool cache instead.
       - name: Restore Trivy database cache
-        if: ${{ !inputs.secrets-only }}
+        if: ${{ !inputs.secrets-only && runner.environment == 'github-hosted' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.cache/trivy
@@ -59,7 +73,7 @@ jobs:
         id: trivy-db
         if: ${{ !inputs.secrets-only }}
         env:
-          TRIVY_CACHE_DIR: ${{ github.workspace }}/.cache/trivy
+          TRIVY_CACHE_DIR: ${{ runner.environment == 'github-hosted' && github.workspace || runner.tool_cache }}/.cache/trivy
         run: bash .platform-ci/scripts/ci/prepare-trivy-db.sh
       # Skipped with a warning only when no database exists at all; findings still fail the job.
       - name: Scan source dependencies
@@ -76,3 +90,4 @@ jobs:
           exit-code: '1'
           skip-setup-trivy: true
           cache: false
+          cache-dir: ${{ runner.environment == 'github-hosted' && github.workspace || runner.tool_cache }}/.cache/trivy
