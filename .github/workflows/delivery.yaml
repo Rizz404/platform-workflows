@@ -11,6 +11,10 @@ on:
       records:
         type: boolean
         default: false
+      flash:
+        description: Release straight to production without staging; only with the automatic policy
+        type: boolean
+        default: false
     secrets:
       CD_SSH_KEY:
         required: false
@@ -32,7 +36,7 @@ jobs:
 
   staging:
     needs: policy
-    if: inputs.policy != 'ci-only' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: inputs.policy != 'ci-only' && !(inputs.flash && inputs.policy == 'automatic') && github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
       actions: read
@@ -48,8 +52,11 @@ jobs:
       CD_KNOWN_HOSTS: ${{ secrets.CD_KNOWN_HOSTS }}
 
   production:
-    needs: staging
-    if: inputs.policy == 'automatic' && needs.staging.result == 'success'
+    needs: [policy, staging]
+    if: >-
+      ${{ !cancelled() && inputs.policy == 'automatic' && needs.policy.result == 'success' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          needs.staging.result == (inputs.flash && 'skipped' || 'success') }}
     permissions:
       contents: read
       actions: read
@@ -57,7 +64,7 @@ jobs:
       id-token: write
     uses: ./.github/workflows/deploy.yaml
     with:
-      operation: promote
+      operation: ${{ inputs.flash && 'direct' || 'promote' }}
       target: production
       metadata: ${{ inputs.metadata }}
     secrets:

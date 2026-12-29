@@ -94,10 +94,11 @@ workflow's own commit (`job.workflow_sha`).
 | [`source-security.yaml`](.github/workflows/source-security.yaml) | Trivy filesystem scan for secrets and HIGH/CRITICAL dependency vulnerabilities |
 | [`pr-plan.yaml`](.github/workflows/pr-plan.yaml) | Decides whether a pull request requires container validation, and whether a change affects the application |
 | [`container-build.yaml`](.github/workflows/container-build.yaml) | Buildx image build, Trivy secret/vulnerability scan, CycloneDX SBOM, runtime smoke test, and optional Docker Hub publishing |
+| [`image-scan.yaml`](.github/workflows/image-scan.yaml) | Trivy secret and vulnerability scan of a published image, for the checks a [flash release](#flash-release) skipped |
 | [`container-release.yaml`](.github/workflows/container-release.yaml) | `container-build.yaml` plus signed build provenance (`actions/attest`) and release metadata generation |
 | [`ci-gate.yaml`](.github/workflows/ci-gate.yaml) | Fail-closed aggregate check over language, security, plan, and container results |
 | [`delivery.yaml`](.github/workflows/delivery.yaml) | Applies the delivery policy: staging, production, and deployment records |
-| [`deploy.yaml`](.github/workflows/deploy.yaml) | Verifies a release on the runner and sends a `stage`, `promote`, `rollback`, or `status` request to the target host |
+| [`deploy.yaml`](.github/workflows/deploy.yaml) | Verifies a release on the runner and sends a `stage`, `promote`, `direct`, `rollback`, or `status` request to the target host |
 | [`rollback.yaml`](.github/workflows/rollback.yaml) | Manual production rollback to the previous verified release |
 | [`deployment-record.yaml`](.github/workflows/deployment-record.yaml) | Opens and merges a protected pull request in the infrastructure repository with verified deployment evidence |
 
@@ -261,6 +262,32 @@ the infrastructure repository through `deployment-record.yaml`.
 
 Staging and production always use the same immutable image digest. Production
 promotion uses the release that is currently active in staging.
+
+### Flash release
+
+A flash release trades safety checks for time. It skips the image scan, the
+smoke test, and staging, and releases straight to production. Tests, the source
+scan, the repository secret scan, provenance, the backup, and the health check
+on the host still run, and the host restores the previous image when the new one
+is unhealthy. Production can be down until that finishes.
+
+It is off by default. To enable it for a repository with `policy: automatic`:
+
+1. Set `direct_enabled: true` in the production configuration on the host
+   (platform-infra).
+2. Pass `flash-label: flash` to `pr-plan.yaml` and grant its job
+   `pull-requests: read`.
+3. Pass `flash: ${{ needs.plan.outputs.flash == 'true' }}` to
+   `container-release.yaml` and `delivery.yaml`.
+4. Add a job that calls `image-scan.yaml` with the published digest when
+   `flash` is `true`. The image must be publicly readable.
+
+A merge to `main` is a flash release only when its pull request carries the
+label. The normal path is used instead when the change touches a migration,
+schema, or SQL file, when an earlier application change has not reached
+production, when the run is a re-run, with `force-full: true`, or when anything
+cannot be determined. Staging keeps its previous release until the next normal
+release.
 
 ## Consumer Configuration
 

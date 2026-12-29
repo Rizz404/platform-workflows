@@ -35,14 +35,14 @@ jobs:
       evidence: ${{ steps.ssh.outputs.evidence }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: inputs.operation == 'stage' || inputs.operation == 'promote'
+        if: contains(fromJSON('["stage","promote","direct"]'), inputs.operation)
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           persist-credentials: false
       - name: Verify release on runner
         id: verify
-        if: inputs.operation == 'stage' || inputs.operation == 'promote'
+        if: contains(fromJSON('["stage","promote","direct"]'), inputs.operation)
         env:
           GH_TOKEN: ${{ github.token }}
           METADATA: ${{ inputs.metadata }}
@@ -89,7 +89,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$TARGET:$OPERATION" in
-            staging:stage|staging:status|production:promote|production:rollback|production:status) ;;
+            staging:stage|staging:status|production:promote|production:direct|production:rollback|production:status) ;;
             *) exit 1 ;;
           esac
           [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
@@ -144,7 +144,7 @@ jobs:
           fi
 
           echo "SSH credential preflight passed"
-          if [[ "$OPERATION" == stage || "$OPERATION" == promote ]]; then
+          if [[ "$OPERATION" == stage || "$OPERATION" == promote || "$OPERATION" == direct ]]; then
             test -n "$METADATA"
             test -n "$RELEASE_ORDER"
             jq -n --arg op "$OPERATION" --argjson release "$METADATA" --argjson order "$RELEASE_ORDER" '{operation:$op,release:$release,release_order:$order}' > "$dir/request"
@@ -158,7 +158,7 @@ jobs:
           bash "$GITHUB_WORKSPACE/.platform-release/scripts/release/ssh-request.sh" "$dir/request" "$dir/result" -- \
             -T -p "$PORT" -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlias="$lookup_host" -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 "platform-cd@$connect_host"
           result=$(jq -ce --arg app "$APPLICATION" --arg target "$TARGET" 'select(.schema_version==1 and .status=="verified" and .application==$app and .environment==$target and (.release|type=="object"))' "$dir/result")
-          if [[ "$OPERATION" == stage || "$OPERATION" == promote ]]; then
+          if [[ "$OPERATION" == stage || "$OPERATION" == promote || "$OPERATION" == direct ]]; then
             jq -e --argjson release "$METADATA" --argjson order "$RELEASE_ORDER" '.release==$release and .release_order==$order' "$dir/result" > /dev/null
           fi
           printf 'evidence=%s\n' "$result" >> "$GITHUB_OUTPUT"

@@ -31,6 +31,10 @@ on:
       smoke-compose-file:
         type: string
         default: ""
+      flash:
+        description: Skip the image scan and the smoke test; the caller must run image-scan.yaml afterwards
+        type: boolean
+        default: false
 
     secrets:
       registry-token:
@@ -68,6 +72,7 @@ jobs:
       smoke-env: ${{ inputs.smoke-env }}
       publish: ${{ inputs.publish }}
       smoke-compose-file: ${{ inputs.smoke-compose-file }}
+      flash: ${{ inputs.flash }}
 
     secrets:
       registry-token: ${{ secrets.registry-token }}
