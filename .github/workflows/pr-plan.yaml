@@ -16,11 +16,17 @@ on:
         description: Job that must have succeeded in an earlier push run on main to compare against it
         type: string
         default: Delivery / production / Deploy or recover
+      flash-label:
+        description: Pull request label that requests a flash release on main; empty disables it
+        type: string
+        default: ''
     outputs:
       container-required:
         value: ${{ jobs.plan.outputs.container-required }}
       app-changed:
         value: ${{ jobs.plan.outputs.app-changed }}
+      flash:
+        value: ${{ jobs.plan.outputs.flash }}
 jobs:
   plan:
     name: Classify changes
@@ -28,9 +34,11 @@ jobs:
     timeout-minutes: 5
     # No permissions block: requesting actions: read here would stop callers that grant only contents: read
     # from starting. The caller sets them; without actions: read, main keeps running everything.
+    # Without pull-requests: read, a flash release falls back to the normal path.
     outputs:
       container-required: ${{ steps.classify.outputs.required }}
       app-changed: ${{ steps.classify.outputs.app_changed }}
+      flash: ${{ steps.classify.outputs.flash }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -49,5 +57,6 @@ jobs:
           FORCE_FULL: ${{ inputs.force-full }}
           NON_APP_PATHS: ${{ inputs.non-app-paths }}
           BASELINE_JOB: ${{ inputs.baseline-job }}
+          FLASH_LABEL: ${{ inputs.flash-label }}
           GH_TOKEN: ${{ github.token }}
         run: python3 platform/scripts/ci/plan.py source

@@ -2,7 +2,7 @@ import contextlib, io, os, shutil, subprocess, tempfile, unittest
 from unittest import mock
 
 import plan
-from plan import affects_app, app_changed, requires_container
+from plan import affects_app, app_changed, flash_release, requires_container
 
 PATTERNS=r'["README\\.md","docs/.*"]'
 JOB='Delivery / production / Deploy or recover'
@@ -132,6 +132,57 @@ class TestPush(Repo):
         self.assertFalse(self.changed(BASELINE_JOB='Backend / Go CI'))
 
 
+class TestFlash(Repo):
+    def setUp(self):
+        super().setUp()
+        self.labels=['flash']
+
+    def api(self,path):
+        if path.endswith('/pulls'):
+            return [{'merged_at':'t','merge_commit_sha':path.split('/')[-2],'base':{'ref':'main'},'labels':[{'name':n} for n in self.labels]}]
+        return super().api(path)
+
+    def flash(self,**extra): return flash_release(self.dir,self.env(**{'FLASH_LABEL':'flash',**extra}),self.api)
+
+    def test_labelled_merge(self):
+        self.commit({'main.go':'package main // two\n'})
+        self.assertTrue(self.flash())
+
+    def test_needs_the_label_and_the_opt_in(self):
+        self.commit({'main.go':'package main // two\n'})
+        self.assertFalse(self.flash(FLASH_LABEL=''))
+        self.assertFalse(self.flash(FORCE_FULL='true'))
+        self.labels=['bug']
+        self.assertFalse(self.flash())
+
+    def test_only_the_first_push_run(self):
+        self.commit({'main.go':'package main // two\n'})
+        for extra in ({'GITHUB_RUN_ATTEMPT':'2'},{'GITHUB_REF':'refs/heads/x'},{'event':'pull_request'},{'event':'workflow_dispatch'}):
+            with self.subTest(extra=extra): self.assertFalse(self.flash(**extra))
+
+    def test_merge_commit_must_be_the_head(self):
+        self.commit({'main.go':'package main // two\n'})
+        with mock.patch.object(self,'api',lambda path: [{'merged_at':'t','merge_commit_sha':self.base,'base':{'ref':'main'},'labels':[{'name':'flash'}]}]):
+            self.assertFalse(self.flash())
+
+    def test_migrations_take_the_normal_path(self):
+        for path in ('db/migrations/2_x.sql','database/migrations/x.php','src/main/resources/db/migration/V2__x.sql','prisma/schema.prisma','seed.SQL'):
+            with self.subTest(path=path):
+                self.deployed(self.git('rev-parse','HEAD'))
+                self.commit({path:'x\n'})
+                with contextlib.redirect_stdout(io.StringIO()): self.assertFalse(self.flash())
+
+    def test_earlier_unreleased_change_takes_the_normal_path(self):
+        self.run_record(self.commit({'main.go':'package main // two\n'}),'failure')
+        self.commit({'main.go':'package main // three\n'})
+        with contextlib.redirect_stdout(io.StringIO()): self.assertFalse(self.flash())
+
+    def test_earlier_unreleased_document_is_fine(self):
+        self.run_record(self.commit({'README.md':'two\n'}),'skipped')
+        self.commit({'main.go':'package main // three\n'})
+        self.assertTrue(self.flash())
+
+
 class TestPullRequest(Repo):
     def merge(self,files):
         self.git('switch','-qc','feature')
@@ -165,10 +216,10 @@ class TestMain(Repo):
         return self.real(args,**kwargs)
 
     def test_api_failure_runs_everything(self):
-        self.assertEqual(self.outputs(),'required=true\napp_changed=true\n')
+        self.assertEqual(self.outputs(FLASH_LABEL='flash'),'required=true\napp_changed=true\nflash=false\n')
 
     def test_invalid_json_runs_everything(self):
-        self.assertEqual(self.outputs(NON_APP_PATHS=r'["README\.md"]'),'required=true\napp_changed=true\n')
+        self.assertEqual(self.outputs(NON_APP_PATHS=r'["README\.md"]'),'required=true\napp_changed=true\nflash=false\n')
 
 
 if __name__=='__main__': unittest.main()

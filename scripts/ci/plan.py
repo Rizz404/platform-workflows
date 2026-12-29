@@ -6,6 +6,8 @@ DEPENDENCY_FILES=re.compile(r'(package(-lock)?\.json|bun\.lockb?|pnpm-lock\.yaml
 # Always part of the application, whatever the caller's non-app-paths say.
 ALWAYS_APP=re.compile(r'\.github/workflows/.*|(.*/)?(Dockerfile[^/]*|[^/]*\.Dockerfile|\.dockerignore|\.gitignore|\.gitattributes|(docker-)?compose[^/]*\.ya?ml)',re.IGNORECASE)
 FILE_MODES=('100644','100755')
+# A schema change cannot be undone by restoring the previous image, so it always goes through staging.
+MIGRATION=re.compile(r'migration|schema|flyway|liquibase|\.sql$',re.IGNORECASE)
 
 def requires_container(changes, patterns, force_full=False):
     if force_full or not changes or not patterns: return True
@@ -58,6 +60,30 @@ def baseline_sha(cwd,env,api):
         if any(j['name']==env['BASELINE_JOB'] and j['conclusion']=='success' for j in jobs): return sha
     raise ValueError('no successful baseline run')
 
+def unreleased(cwd,env,api):
+    """Every commit since the baseline, newest first, not only the net diff: a failed release must not be skipped."""
+    base=baseline_sha(cwd,env,api)
+    commits=git(cwd,'rev-list','--first-parent',base+'..HEAD').split()
+    if not commits or git(cwd,'rev-parse',commits[-1]+'^1').strip()!=base: raise ValueError('baseline is not on the main history')
+    return [raw_changes(cwd,commit+'^1',commit) for commit in commits]
+
+def flash_release(cwd,env,api=gh_api):
+    """True only for the first run of a merged pull request that carries the flash label."""
+    label=env.get('FLASH_LABEL','')
+    if not label or env['FORCE_FULL']!='false': return False
+    # A re-run on main always takes the normal path.
+    if env['GITHUB_EVENT_NAME']!='push' or env['GITHUB_REF']!='refs/heads/main' or env['GITHUB_RUN_ATTEMPT']!='1': return False
+    sha=git(cwd,'rev-parse','HEAD').strip()
+    pulls=[p for p in api(f"repos/{env['GITHUB_REPOSITORY']}/commits/{sha}/pulls") if p['merged_at'] and p['merge_commit_sha']==sha and p['base']['ref']=='main']
+    if len(pulls)!=1 or label not in [l['name'] for l in pulls[0]['labels']]: return False
+    head,*earlier=unreleased(cwd,env,api)
+    if any(MIGRATION.search(path) for _,_,_,path in head):
+        print('Flash refused: the change touches a migration or schema file'); return False
+    # An earlier change that never reached production may have failed the checks a flash release skips.
+    if any(affects_app(changes,json.loads(env['NON_APP_PATHS'])) for changes in earlier):
+        print('Flash refused: an earlier application change is not released yet'); return False
+    return True
+
 def app_changed(cwd,env,api=gh_api):
     if env['FORCE_FULL']!='false': return True
     patterns=json.loads(env['NON_APP_PATHS'])
@@ -68,11 +94,7 @@ def app_changed(cwd,env,api=gh_api):
         return affects_app(raw_changes(cwd,merge_base_side(cwd),'HEAD'),patterns)
     # A re-run on main is how an operator forces a redeploy.
     if event!='push' or env['GITHUB_REF']!='refs/heads/main' or env['GITHUB_RUN_ATTEMPT']!='1': return True
-    base=baseline_sha(cwd,env,api)
-    # Every commit since the baseline, not only the net diff: a failed release must not be skipped.
-    commits=git(cwd,'rev-list','--first-parent',base+'..HEAD').split()
-    if not commits or git(cwd,'rev-parse',commits[-1]+'^1').strip()!=base: raise ValueError('baseline is not on the main history')
-    return any(affects_app(raw_changes(cwd,commit+'^1',commit),patterns) for commit in commits)
+    return any(affects_app(changes,patterns) for changes in unreleased(cwd,env,api))
 
 def main():
     required=True
@@ -94,8 +116,14 @@ def main():
         changed=app_changed(sys.argv[1],os.environ)
     except Exception as error:
         print(f'Could not prove the change is non-app; run everything ({type(error).__name__}: {error})')
-    print(f'container-required={str(required).lower()} app-changed={str(changed).lower()}')
+    flash=False
+    try:
+        flash=flash_release(sys.argv[1],os.environ)
+    except Exception as error:
+        print(f'Could not prove a flash release; use the normal path ({type(error).__name__}: {error})')
+    print(f'container-required={str(required).lower()} app-changed={str(changed).lower()} flash={str(flash).lower()}')
     with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as f:
         f.write('required='+str(required).lower()+'\n')
         f.write('app_changed='+str(changed).lower()+'\n')
+        f.write('flash='+str(flash).lower()+'\n')
 if __name__=='__main__': main()

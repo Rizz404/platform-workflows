@@ -33,3 +33,16 @@ jobs:
       container-port: 8080
       health-path: /api/health
       publish: false
+
+  flash:
+    name: Flash Regression
+    needs: go
+    uses: ./.github/workflows/container-build.yaml
+    with:
+      image-name: docker.io/rizz404/platform-regression-flash
+      context: tests/fixtures/go-service
+      dockerfile: tests/fixtures/go-service/Dockerfile
+      container-port: 8080
+      health-path: /api/health
+      publish: false
+      flash: true

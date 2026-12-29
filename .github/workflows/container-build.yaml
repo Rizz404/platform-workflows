@@ -31,6 +31,10 @@ on:
         description: Optional trusted Compose smoke test file in caller repository
         type: string
         default: ""
+      flash:
+        description: Skip the image scan and the smoke test; the caller must run image-scan.yaml afterwards
+        type: boolean
+        default: false
 
     secrets:
       registry-token:
@@ -109,9 +113,11 @@ jobs:
           persist-credentials: false
 
       - name: Get current date
+        if: ${{ !inputs.flash }}
         id: date
         run: echo "date=$(date +%F)" >> "$GITHUB_OUTPUT"
       - name: Restore Trivy database cache
+        if: ${{ !inputs.flash }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.cache/trivy
@@ -119,6 +125,7 @@ jobs:
           restore-keys: trivy-db-
       # Retries the downloads and keeps the cached databases when the mirrors are down.
       - name: Prepare vulnerability database
+        if: ${{ !inputs.flash }}
         id: trivy-db
         env:
           TRIVY_CACHE_DIR: ${{ github.workspace }}/.cache/trivy
@@ -126,7 +133,7 @@ jobs:
         run: bash .platform-ci/scripts/ci/prepare-trivy-db.sh
 
       - name: Generate vulnerability report
-        if: steps.trivy-db.outputs.ready == 'true'
+        if: ${{ !inputs.flash && steps.trivy-db.outputs.ready == 'true' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
@@ -139,7 +146,7 @@ jobs:
           cache: false
 
       - name: Generate SBOM
-        if: github.event_name != 'pull_request'
+        if: ${{ !inputs.flash && github.event_name != 'pull_request' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
@@ -152,6 +159,7 @@ jobs:
 
       # Without any vulnerability database only the vulnerability half is skipped; image secrets are still scanned.
       - name: Enforce vulnerability policy
+        if: ${{ !inputs.flash }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
@@ -165,7 +173,7 @@ jobs:
           cache: false
 
       - name: Docker runtime smoke test
-        if: ${{ inputs.smoke-compose-file == '' }}
+        if: ${{ !inputs.flash && inputs.smoke-compose-file == '' }}
         env:
           IMAGE_TAG: ${{ steps.metadata.outputs.image-tag }}
           CONTAINER_PORT: ${{ inputs.container-port }}
@@ -218,7 +226,7 @@ jobs:
           exit 1
 
       - name: Smoke test with disposable Compose dependencies
-        if: ${{ inputs.smoke-compose-file != '' }}
+        if: ${{ !inputs.flash && inputs.smoke-compose-file != '' }}
         shell: bash
         env:
           SMOKE_COMPOSE_FILE: ${{ inputs.smoke-compose-file }}
@@ -269,7 +277,7 @@ jobs:
           exit 1
 
       - name: Upload security artifacts
-        if: always()
+        if: ${{ always() && !inputs.flash }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: container-security-${{ github.run_id }}

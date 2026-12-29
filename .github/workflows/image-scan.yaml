@@ -1,0 +1,63 @@
+name: Published image scan
+# Runs the image checks that a flash release skipped, beside or after the deployment.
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Published image reference with its digest
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  scan:
+    name: Published image scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout platform scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .platform-ci
+          sparse-checkout: /scripts/ci/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # Needs no vulnerability database; also installs the Trivy version the next steps use.
+      - name: Scan image for secrets
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ inputs.image }}
+          scanners: secret
+          format: table
+          exit-code: "1"
+      - name: Get current date
+        id: date
+        run: echo "date=$(date +%F)" >> "$GITHUB_OUTPUT"
+      - name: Restore Trivy database cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.cache/trivy
+          key: trivy-db-${{ steps.date.outputs.date }}
+          restore-keys: trivy-db-
+      - name: Prepare vulnerability database
+        id: trivy-db
+        env:
+          TRIVY_CACHE_DIR: ${{ github.workspace }}/.cache/trivy
+          WITH_JAVA_DB: "true"
+        run: bash .platform-ci/scripts/ci/prepare-trivy-db.sh
+      - name: Enforce vulnerability policy
+        if: steps.trivy-db.outputs.ready == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ inputs.image }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          format: table
+          exit-code: "1"
+          skip-setup-trivy: true
+          cache: false
