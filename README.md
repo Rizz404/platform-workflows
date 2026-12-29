@@ -183,6 +183,13 @@ HIGH or CRITICAL vulnerabilities. The smoke test runs the image and polls
 Compose file (`smoke-compose-file`). Images are published only when `publish`
 is `true`. Trivy reports and the SBOM are uploaded as workflow artifacts.
 
+A Go application can compile on the runner instead of inside the image build,
+which reuses compiled dependencies between runs. Pass `go-version` and
+`go-binaries`, for example `'{"main":"./app/main.go"}'`, and copy the binaries
+in the Dockerfile from a stage named `binaries`. The compiled files replace that
+stage in CI, while a local `docker build` still compiles them in the image. The
+packages are resolved in `context`, which must contain `go.mod`.
+
 ### Pull request classification
 
 [`scripts/ci/plan.py`](scripts/ci/plan.py) is conservative. Container

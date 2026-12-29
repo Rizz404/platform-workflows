@@ -31,6 +31,14 @@ on:
         description: Optional trusted Compose smoke test file in caller repository
         type: string
         default: ""
+      go-version:
+        description: Go toolchain for go-binaries; keep it equal to the Dockerfile's
+        type: string
+        default: ""
+      go-binaries:
+        description: JSON object of binary name to package, compiled on the runner to replace the Dockerfile's "binaries" stage
+        type: string
+        default: ""
       flash:
         description: Skip the image scan and the smoke test; the caller must run image-scan.yaml afterwards
         type: boolean
@@ -74,6 +82,46 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # The runner is discarded after the job.
+          cleanup: false
+
+      # Restoring Go's own cache is much faster than recompiling dependencies inside the image build.
+      - name: Set up Go
+        if: inputs.go-binaries != ''
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: ${{ inputs.go-version }}
+          cache: false
+
+      - name: Restore Go build cache
+        if: inputs.go-binaries != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: container-go-${{ inputs.go-version }}-${{ hashFiles(format('{0}/go.mod', inputs.context), format('{0}/go.sum', inputs.context)) }}
+
+      - name: Compile Go binaries
+        if: inputs.go-binaries != ''
+        shell: bash
+        working-directory: ${{ inputs.context }}
+        env:
+          GO_BINARIES: ${{ inputs.go-binaries }}
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          jq -e 'type=="object" and length>0 and all(to_entries[]; (.key|test("^[A-Za-z0-9_-]+$")) and (.value|type=="string" and test("^\\.(/[A-Za-z0-9_./-]*)?$")))' <<< "$GO_BINARIES" >/dev/null
+          mkdir -p "$RUNNER_TEMP/binaries"
+          go mod download
+          go mod verify
+          while IFS=$'\t' read -r name package; do
+            go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$RUNNER_TEMP/binaries/$name" "$package"
+          done < <(jq -r 'to_entries[] | [.key,.value] | @tsv' <<< "$GO_BINARIES")
 
       - name: Build container image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -84,6 +132,7 @@ jobs:
           load: true
           push: false
           tags: ${{ steps.metadata.outputs.image-tag }}
+          build-contexts: ${{ inputs.go-binaries != '' && format('binaries={0}/binaries', runner.temp) || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: false
