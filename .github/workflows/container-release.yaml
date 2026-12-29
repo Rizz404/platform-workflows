@@ -31,6 +31,14 @@ on:
       smoke-compose-file:
         type: string
         default: ""
+      go-version:
+        description: Go toolchain for go-binaries; keep it equal to the Dockerfile's
+        type: string
+        default: ""
+      go-binaries:
+        description: JSON object of binary name to package, compiled on the runner to replace the Dockerfile's "binaries" stage
+        type: string
+        default: ""
       flash:
         description: Skip the image scan and the smoke test; the caller must run image-scan.yaml afterwards
         type: boolean
@@ -72,6 +80,8 @@ jobs:
       smoke-env: ${{ inputs.smoke-env }}
       publish: ${{ inputs.publish }}
       smoke-compose-file: ${{ inputs.smoke-compose-file }}
+      go-version: ${{ inputs.go-version }}
+      go-binaries: ${{ inputs.go-binaries }}
       flash: ${{ inputs.flash }}
 
     secrets:
