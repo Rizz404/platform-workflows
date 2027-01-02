@@ -45,7 +45,7 @@ flowchart TD
 
 | Lokasi | File / konfigurasi | Tindakan |
 |---|---|---|
-| `platform-infra` | `ansible.cfg`, `requirements.yaml` | Reuse; review runtime control node |
+| `platform-infra` | `ansible.cfg` | Reuse; review runtime control node |
 | `platform-infra` | `inventories/hosts/vps-01/hosts.yaml` | Contoh konvensi baru, buat untuk host baru; jangan overwrite inventory existing |
 | `platform-infra` | `deployments/hosts/vps-01.yaml` | Contoh konvensi baru, daftar lengkap app slug pada host ini |
 | `platform-infra` | `playbooks/install-cd.yaml` | Reuse setelah source review; tidak memasang OS packages |
@@ -326,10 +326,9 @@ Hello-world adalah test resmi disposable, bukan deployment release; tag test buk
 ```fish
 ansible --version
 ansible-playbook --version
-ansible-galaxy collection install -r requirements.yaml
 ```
 
-Jika Ansible belum terpasang, contoh `sudo dnf install ansible-core`; cek versi Python target yang didukung release tersebut. Baseline control node ansible-core 2.20.7, community.docker 5.4.0; pin sesuai actual repository/compatibility, bukan memaksakan downgrade OS Python. Jika target Python terlalu lama untuk Ansible yang digunakan, siapkan interpreter terpisah yang didukung atau control node version compatible dan uji `ansible_python_interpreter`; executor masih memanggil `/usr/bin/python3`. Lihat [Ansible installation](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html).
+Jika Ansible belum terpasang, contoh `sudo dnf install ansible-core`; cek versi Python target yang didukung release tersebut. Baseline control node ansible-core 2.20.7, tanpa collection tambahan; pin sesuai actual repository/compatibility, bukan memaksakan downgrade OS Python. Jika target Python terlalu lama untuk Ansible yang digunakan, siapkan interpreter terpisah yang didukung atau control node version compatible dan uji `ansible_python_interpreter`; executor masih memanggil `/usr/bin/python3`. Lihat [Ansible installation](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html).
 
 ### 6.2 Review source installer (read-only)
 
@@ -526,7 +525,7 @@ Isi `/opt/platform-cd/config/expense-tracker/staging.json` (contoh, samakan deng
 }
 ```
 
-`stop_after_promotion` membuat staging mati di luar proses deploy; hapus key ini dari production JSON. Production JSON: ubah environment, directory, project, env/compose paths (`compose.production.yaml`), smoke URL port `18083`; `promotion_enabled` tetap false sampai staging/production compatibility disetujui. Tambahkan business smoke URL yang benar, public HTTPS setelah domain ready. Nilai `database` yang didukung: `sqlite`, `postgresql-flyway`, `postgresql-goose` dan `stateless`.
+`stop_after_promotion` membuat staging mati di luar proses deploy; hapus key ini dari production JSON. Production JSON: ubah environment, directory, project, env/compose paths (`compose.production.yaml`), smoke URL port `18083`; `promotion_enabled` tetap false sampai staging/production compatibility disetujui. Tambahkan business smoke URL yang benar, public HTTPS setelah domain ready. Nilai `database` yang didukung: `sqlite`, `postgresql-flyway`, `postgresql-goose`, `postgresql-drizzle`, dan `stateless`.
 
 **SSH host / Bash / sudo:**
 
