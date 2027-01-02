@@ -1,0 +1,7 @@
+FROM scratch AS binaries
+
+FROM scratch
+COPY --from=binaries /server /server
+USER 65532
+EXPOSE 8080
+ENTRYPOINT ["/server"]
