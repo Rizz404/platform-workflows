@@ -1,0 +1,50 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing version tag, for example v1.2.0
+        required: true
+        type: string
+      pre_release:
+        description: Mark as pre-release?
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Android release
+    permissions:
+      contents: write
+    uses: Rizz404/platform-workflows/.github/workflows/release-flutter.yaml@__PLATFORM_SHA__
+    with:
+      version: ${{ inputs.version }}
+      pre-release: ${{ inputs.pre_release == true }}
+      flutter-version: "3.44.5"
+      app-name: example-app
+      app-title: Example App
+      package-name: com.example.app
+      min-sdk: 24
+      # Public fingerprint of the release certificate (keytool -list -v).
+      signer-cert-sha256: "<64 lowercase hex characters>"
+      # Omit env-keys, test-env and DOTENV when the app bundles no .env.
+      env-keys: API_URL
+      test-env: |
+        API_URL=http://127.0.0.1:9
+    secrets:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      DOTENV: |
+        API_URL=${{ secrets.API_URL }}

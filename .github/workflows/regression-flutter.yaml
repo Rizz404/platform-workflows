@@ -1,0 +1,62 @@
+name: Flutter Regression
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regression-flutter-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flutter:
+    name: Flutter Regression
+    uses: ./.github/workflows/ci-flutter.yaml
+    with:
+      flutter-version: "3.44.5"
+      working-directory: tests/fixtures/flutter-app
+      test-env: |
+        GREETING=synthetic
+      test-library-url: https://github.com/objectbox/objectbox-c/releases/download/v5.3.1/objectbox-linux-x64.tar.gz
+      test-library-sha256: d1a22f5a43e8aa438c987524c2ef97f5d179acb991b0f63ab03a30c33b882368
+      test-library-path: lib/libobjectbox.so
+
+  release-checks:
+    name: Release Check Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s scripts/mobile -p 'test_*.py' -v
+
+  # pub has no native audit command, so source-security.yaml is the dependency audit.
+  trivy-lockfile:
+    name: Pub Lockfile Scan Regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # Trivy exits 0 when it cannot parse a lockfile, so assert it really found packages.
+      - name: Scan lockfile fixture
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          scan-type: fs
+          scan-ref: tests/fixtures/flutter-app
+          scanners: vuln
+          list-all-pkgs: true
+          format: json
+          output: trivy-pub.json
+      - name: Assert the lockfile was parsed
+        run: |
+          jq -e '[.Results[]? | select(.Target | endswith("pubspec.lock")) | .Packages[]? | select(.Name == "path")] | length > 0' trivy-pub.json >/dev/null \
+            || { echo "Trivy found no packages in pubspec.lock" >&2; exit 1; }

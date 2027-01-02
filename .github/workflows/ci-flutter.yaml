@@ -1,0 +1,198 @@
+name: Reusable Flutter CI
+
+# No secrets reach this workflow: .env content and the native test library are non-secret inputs.
+on:
+  workflow_call:
+    inputs:
+      flutter-version:
+        description: Exact Flutter version such as 3.44.5
+        type: string
+        required: true
+      working-directory:
+        description: Directory containing pubspec.yaml
+        type: string
+        default: "."
+      ref:
+        description: Ref to check out; empty uses the triggering commit
+        type: string
+        default: ""
+      test-env:
+        description: Synthetic, non-secret .env content written before pub get; empty writes nothing
+        type: string
+        default: ""
+      test-library-url:
+        description: https URL of a tar.gz with a native library that host tests load
+        type: string
+        default: ""
+      test-library-sha256:
+        description: SHA-256 of that archive; required with test-library-url
+        type: string
+        default: ""
+      test-library-path:
+        description: File inside the archive to copy into lib/; required with test-library-url
+        type: string
+        default: ""
+      fatal-infos:
+        description: Let analyzer infos fail the job
+        type: boolean
+        default: true
+      build-apk:
+        description: Also build a debug APK, which needs no signing key
+        type: boolean
+        default: false
+      java-version:
+        description: Java version of the APK build
+        type: string
+        default: "21"
+      skip:
+        description: Skip the job without changing its check name (non-app change)
+        type: boolean
+        default: false
+    outputs:
+      commit:
+        description: Commit that was checked out and tested
+        value: ${{ jobs.ci.outputs.commit }}
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Flutter CI
+    if: ${{ !cancelled() && !inputs.skip }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      commit: ${{ steps.commit.outputs.sha }}
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+
+    env:
+      FLUTTER_VERSION: ${{ inputs.flutter-version }}
+      TEST_ENV: ${{ inputs.test-env }}
+      LIBRARY_URL: ${{ inputs.test-library-url }}
+      LIBRARY_SHA256: ${{ inputs.test-library-sha256 }}
+      LIBRARY_PATH: ${{ inputs.test-library-path }}
+      FATAL_INFOS: ${{ inputs.fatal-infos }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Record the tested commit
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout platform scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .platform-ci
+          sparse-checkout: /scripts/ci/transient.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Validate inputs and lockfile
+        run: |
+          if ! [[ "$FLUTTER_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "flutter-version must be an exact version such as 1.2.3" >&2
+            exit 1
+          fi
+          if [ ! -f pubspec.lock ]; then
+            echo "Missing pubspec.lock" >&2
+            exit 1
+          fi
+          if [ -n "$LIBRARY_URL$LIBRARY_SHA256$LIBRARY_PATH" ]; then
+            if [[ "$LIBRARY_URL" != https://* ]] || ! [[ "$LIBRARY_SHA256" =~ ^[0-9a-f]{64}$ ]] || [ -z "$LIBRARY_PATH" ]; then
+              echo "test-library-url (https), test-library-sha256 and test-library-path must be set together" >&2
+              exit 1
+            fi
+          fi
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ inputs.flutter-version }}
+          channel: stable
+          cache: true
+
+      - name: Check Flutter version
+        run: flutter --version | sed -n 1p | grep -F "Flutter $FLUTTER_VERSION "
+
+      - name: Write synthetic .env
+        if: inputs.test-env != ''
+        run: |
+          # Overwriting a tracked .env would hide that it is committed.
+          if git ls-files --error-unmatch .env >/dev/null 2>&1; then
+            echo "::error::.env is tracked by git; remove it from the repository"
+            exit 1
+          fi
+          printf '%s\n' "${TEST_ENV%$'\n'}" > .env
+
+      - name: Install dependencies
+        run: python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/ci/transient.py" --label "pub get" --delays 15,30 --attempt-timeout 400 --on-unreachable fail -- flutter pub get --enforce-lockfile
+
+      - name: Install native test library
+        if: inputs.test-library-url != ''
+        run: |
+          archive="$RUNNER_TEMP/test-library.tar.gz"
+          python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/ci/transient.py" --label "test library download" --delays 15,30 --attempt-timeout 180 --on-unreachable fail -- curl -fsSL -o "$archive" "$LIBRARY_URL"
+          echo "$LIBRARY_SHA256  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/test-library" lib
+          tar -xzf "$archive" -C "$RUNNER_TEMP/test-library"
+          cp "$RUNNER_TEMP/test-library/$LIBRARY_PATH" lib/
+
+      - name: Check formatting
+        run: git ls-files -z -- '*.dart' | xargs -0 dart format --output=none --set-exit-if-changed
+
+      - name: Analyze
+        run: |
+          args=(--no-pub)
+          if [ "$FATAL_INFOS" != true ]; then args+=(--no-fatal-infos); fi
+          flutter analyze "${args[@]}"
+
+      - name: Run tests
+        run: flutter test --no-pub
+
+      # The images rendered on this runner, to inspect or to commit as the new goldens.
+      - name: Upload golden test failures
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: golden-failures
+          path: ${{ inputs.working-directory }}/test/**/failures/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Set up Java
+        if: inputs.build-apk
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: zulu
+          java-version: ${{ inputs.java-version }}
+
+      - name: Build debug APK
+        if: inputs.build-apk
+        run: flutter build apk --debug --no-pub
+
+      - name: Upload debug APK
+        if: inputs.build-apk
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debug-apk
+          path: ${{ inputs.working-directory }}/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      # pub has no native audit command; source-security.yaml (Trivy) scans pubspec.lock.
+
+      # Whole working tree, so code generation that rewrites tracked files fails the job.
+      - name: Verify working tree unchanged
+        run: git diff --exit-code

@@ -1,0 +1,62 @@
+name: Continuous Integration
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'platform-cd' }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  plan:
+    name: PR validation plan
+    permissions:
+      contents: read
+      actions: read
+    uses: Rizz404/platform-workflows/.github/workflows/pr-plan.yaml@__PLATFORM_SHA__
+    with:
+      force-full: true
+      fast-paths: "[]"
+      non-app-paths: "[]"
+      baseline-job: Build and Test / Required validation
+
+  # flutter-version must be the one that resolved pubspec.lock.
+  app:
+    name: App
+    needs: plan
+    if: ${{ !cancelled() }}
+    uses: Rizz404/platform-workflows/.github/workflows/ci-flutter.yaml@__PLATFORM_SHA__
+    with:
+      skip: ${{ needs.plan.result == 'success' && needs.plan.outputs.app-changed == 'false' }}
+      flutter-version: "3.44.5"
+      # Only for apps that bundle .env as an asset; never put real values here.
+      test-env: |
+        API_URL=http://127.0.0.1:9
+
+  source-security:
+    name: Source Security
+    needs: plan
+    if: ${{ !cancelled() }}
+    uses: Rizz404/platform-workflows/.github/workflows/source-security.yaml@__PLATFORM_SHA__
+    with:
+      secrets-only: ${{ needs.plan.result == 'success' && needs.plan.outputs.app-changed == 'false' }}
+
+  test:
+    name: Build and Test
+    needs: [plan, app, source-security]
+    if: ${{ always() }}
+    permissions: {}
+    uses: Rizz404/platform-workflows/.github/workflows/ci-gate.yaml@__PLATFORM_SHA__
+    with:
+      language-results: '["${{ needs.app.result }}"]'
+      security-result: ${{ needs.source-security.result }}
+      plan-result: ${{ needs.plan.result }}
+      container-required: none
+      app-changed: ${{ needs.plan.outputs.app-changed }}
