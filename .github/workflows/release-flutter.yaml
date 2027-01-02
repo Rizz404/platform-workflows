@@ -1,0 +1,354 @@
+name: Reusable Flutter Android release
+
+# Signed universal and per-ABI APKs as a draft GitHub release. The caller grants contents: write.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Tag vMAJOR.MINOR.PATCH to release; empty uses the pushed tag
+        type: string
+        default: ""
+      pre-release:
+        description: Mark the draft as a pre-release
+        type: boolean
+        default: false
+      flutter-version:
+        description: Exact Flutter version such as 3.44.5
+        type: string
+        required: true
+      java-version:
+        type: string
+        default: "21"
+      working-directory:
+        description: Directory containing pubspec.yaml
+        type: string
+        default: "."
+      app-name:
+        description: APK file name prefix such as my-app
+        type: string
+        required: true
+      app-title:
+        description: Release title prefix such as My App
+        type: string
+        required: true
+      package-name:
+        description: Android applicationId the APKs must have
+        type: string
+        required: true
+      min-sdk:
+        description: minSdkVersion the APKs must have
+        type: number
+        required: true
+      signer-cert-sha256:
+        description: Public SHA-256 of the release signing certificate, 64 lowercase hex characters
+        type: string
+        required: true
+      env-keys:
+        description: Space-separated keys of the bundled production .env; empty means the app bundles none
+        type: string
+        default: ""
+      test-env:
+        description: Synthetic, non-secret .env content for analyze and test
+        type: string
+        default: ""
+      test-library-url:
+        type: string
+        default: ""
+      test-library-sha256:
+        type: string
+        default: ""
+      test-library-path:
+        type: string
+        default: ""
+      fatal-infos:
+        type: boolean
+        default: true
+    secrets:
+      KEYSTORE_BASE64:
+        required: true
+      KEYSTORE_PASSWORD:
+        required: true
+      KEY_PASSWORD:
+        required: true
+      KEY_ALIAS:
+        required: true
+      DOTENV:
+        description: Production .env content, one KEY=VALUE per line; required with env-keys
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  # A separate job without secrets, so tests never see the signing key or production config.
+  verify:
+    name: Analyze and test
+    uses: ./.github/workflows/ci-flutter.yaml
+    with:
+      flutter-version: ${{ inputs.flutter-version }}
+      working-directory: ${{ inputs.working-directory }}
+      ref: refs/tags/${{ inputs.version || github.ref_name }}
+      test-env: ${{ inputs.test-env }}
+      test-library-url: ${{ inputs.test-library-url }}
+      test-library-sha256: ${{ inputs.test-library-sha256 }}
+      test-library-path: ${{ inputs.test-library-path }}
+      fatal-infos: ${{ inputs.fatal-infos }}
+
+  build:
+    name: Build signed APKs
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.version.outputs.commit }}
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+
+    env:
+      VERSION: ${{ inputs.version || github.ref_name }}
+      FLUTTER_VERSION: ${{ inputs.flutter-version }}
+      APP_NAME: ${{ inputs.app-name }}
+      PACKAGE_NAME: ${{ inputs.package-name }}
+      MIN_SDK: ${{ inputs.min-sdk }}
+      SIGNER_CERT_SHA256: ${{ inputs.signer-cert-sha256 }}
+      ENV_KEYS: ${{ inputs.env-keys }}
+
+    steps:
+      - name: Checkout the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/tags/${{ env.VERSION }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require the tested commit
+        env:
+          TESTED_COMMIT: ${{ needs.verify.outputs.commit }}
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$TESTED_COMMIT" ]; then
+            echo "::error::$VERSION moved after it was tested at $TESTED_COMMIT"
+            exit 1
+          fi
+
+      - name: Checkout platform scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .platform-ci
+          sparse-checkout: |
+            /scripts/ci/transient.py
+            /scripts/mobile/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Require release inputs and secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          HAS_DOTENV: ${{ secrets.DOTENV != '' }}
+        run: |
+          missing=0
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_PASSWORD KEY_ALIAS; do
+            [ -n "${!name}" ] || { echo "::error::$name secret is missing"; missing=1; }
+          done
+          if [ -n "$ENV_KEYS" ] && [ "$HAS_DOTENV" != true ]; then
+            echo "::error::DOTENV secret is missing"; missing=1
+          fi
+          if [ -z "$ENV_KEYS" ] && [ "$HAS_DOTENV" = true ]; then
+            echo "::error::DOTENV was passed without env-keys"; missing=1
+          fi
+          if ! [[ "$SIGNER_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::signer-cert-sha256 must be 64 lowercase hex characters"; missing=1
+          fi
+          [ "$missing" = 0 ]
+
+      - name: Resolve version from the tag and pubspec.yaml
+        id: version
+        run: python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/mobile/flutter_release.py" version --tag "$VERSION"
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: zulu
+          java-version: ${{ inputs.java-version }}
+
+      # No SDK or pub cache: a release is built from freshly downloaded files only.
+      - name: Set up Flutter
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ inputs.flutter-version }}
+          channel: stable
+          cache: false
+
+      - name: Check Flutter version
+        run: flutter --version | sed -n 1p | grep -F "Flutter $FLUTTER_VERSION "
+
+      - name: Write and validate the production .env
+        if: inputs.env-keys != ''
+        env:
+          DOTENV: ${{ secrets.DOTENV }}
+        run: python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/mobile/flutter_release.py" env --keys "$ENV_KEYS"
+
+      - name: Install dependencies
+        run: python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/ci/transient.py" --label "pub get" --delays 15,30 --attempt-timeout 400 --on-unreachable fail -- flutter pub get --enforce-lockfile
+
+      # pub get writes a debug plugin registrant that includes dev plugins, which release Gradle leaves
+      # out; the --no-pub builds never regenerate it. Regenerate it in release mode with the lock unchanged.
+      - name: Generate release plugin registrant
+        run: |
+          sha256sum pubspec.lock .dart_tool/package_config.json > "$RUNNER_TEMP/pub-state.sha256"
+          flutter build apk --release --config-only
+          sha256sum -c "$RUNNER_TEMP/pub-state.sha256"
+
+      - name: Set up release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          test -s "$RUNNER_TEMP/release.jks"
+          {
+            printf 'storePassword=%s\n' "$KEYSTORE_PASSWORD"
+            printf 'keyPassword=%s\n' "$KEY_PASSWORD"
+            printf 'keyAlias=%s\n' "$KEY_ALIAS"
+            printf 'storeFile=%s\n' "$RUNNER_TEMP/release.jks"
+          } > android/key.properties
+
+      - name: Build universal and ABI-split APKs
+        env:
+          # The app's Gradle build must fail instead of using the debug key when this is set.
+          REQUIRE_RELEASE_SIGNING: "true"
+          BUILD_NAME: ${{ steps.version.outputs.build-name }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build-number }}
+        run: |
+          flutter build apk --release --no-pub --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER"
+          flutter build apk --release --no-pub --split-per-abi --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER"
+
+      - name: Remove signing material
+        if: always()
+        run: rm -f android/key.properties "$RUNNER_TEMP/release.jks"
+
+      - name: Verify the lockfile is unchanged
+        run: |
+          git ls-files --error-unmatch pubspec.lock
+          git diff --exit-code -- pubspec.lock
+
+      - name: Verify APKs (signer, package, version, minSdk, ABIs, bundled config)
+        env:
+          BUILD_NAME: ${{ steps.version.outputs.build-name }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build-number }}
+        run: >-
+          python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/mobile/flutter_release.py" apks
+          --tag "$VERSION" --build-name "$BUILD_NAME" --build-number "$BUILD_NUMBER"
+          --app-name "$APP_NAME" --package "$PACKAGE_NAME" --min-sdk "$MIN_SDK"
+          --cert "$SIGNER_CERT_SHA256" --keys "$ENV_KEYS" --out "$RUNNER_TEMP/release-out"
+
+      - name: Remove backend config
+        if: always() && inputs.env-keys != ''
+        run: rm -f .env
+
+      - name: Upload verified APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apks-${{ env.VERSION }}
+          path: |
+            ${{ runner.temp }}/release-out/*.apk
+            ${{ runner.temp }}/release-out/SHA256SUMS
+            ${{ runner.temp }}/release-out/release-manifest.txt
+            ${{ runner.temp }}/release-out/apksigner-print-certs-*.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Create draft release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+
+    env:
+      VERSION: ${{ inputs.version || github.ref_name }}
+      APP_NAME: ${{ inputs.app-name }}
+      APP_TITLE: ${{ inputs.app-title }}
+      MIN_SDK: ${{ inputs.min-sdk }}
+      SIGNER_CERT_SHA256: ${{ inputs.signer-cert-sha256 }}
+
+    steps:
+      - name: Checkout the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/tags/${{ env.VERSION }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout platform scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .platform-ci
+          sparse-checkout: /scripts/mobile/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Download verified APKs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apks-${{ env.VERSION }}
+          path: ${{ runner.temp }}/release-out
+
+      - name: Check the tag and artifact hashes
+        env:
+          BUILT_COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$BUILT_COMMIT" ]; then
+            echo "::error::$VERSION no longer points at the built commit $BUILT_COMMIT"
+            exit 1
+          fi
+          python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/mobile/flutter_release.py" hashes --tag "$VERSION" --app-name "$APP_NAME" --dir "$RUNNER_TEMP/release-out"
+
+      - name: Generate release notes
+        run: >-
+          python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/mobile/flutter_release.py" notes
+          --tag "$VERSION" --app-name "$APP_NAME" --min-sdk "$MIN_SDK" --cert "$SIGNER_CERT_SHA256"
+          --dir "$RUNNER_TEMP/release-out" --out "$RUNNER_TEMP/release-notes.md"
+
+      # Always a draft, published by hand after checking the APKs. An existing release is never replaced.
+      - name: Create draft GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRE_RELEASE: ${{ inputs.pre-release }}
+        run: |
+          # Listing fails the step, so an API error cannot look like "no release yet".
+          existing="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[].tag_name')"
+          if grep -qxF "$VERSION" <<< "$existing"; then
+            echo "::error::A release for $VERSION already exists; refusing to replace it"
+            exit 1
+          fi
+          args=(--draft --verify-tag)
+          if [ "$PRE_RELEASE" = true ]; then args+=(--prerelease); fi
+          out="$RUNNER_TEMP/release-out"
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" "${args[@]}" \
+            --title "$APP_TITLE $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md" \
+            "$out/$APP_NAME-$VERSION-universal.apk" \
+            "$out/$APP_NAME-$VERSION-arm64-v8a.apk" \
+            "$out/$APP_NAME-$VERSION-armeabi-v7a.apk" \
+            "$out/$APP_NAME-$VERSION-x86_64.apk" \
+            "$out/SHA256SUMS"

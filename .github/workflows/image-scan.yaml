@@ -15,6 +15,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
+      # This workflow has no registry credential. Private images are always scanned before they are published.
+      - name: Reject private images
+        if: github.event.repository.private && startsWith(inputs.image, 'ghcr.io/')
+        run: |
+          echo "::error::image-scan.yaml cannot read private images; container-release-private.yaml scans them before publishing"
+          exit 1
       # Needs no vulnerability database; also installs the Trivy version the next steps use.
       - name: Scan image for secrets
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

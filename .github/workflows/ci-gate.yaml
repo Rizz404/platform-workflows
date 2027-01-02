@@ -12,19 +12,25 @@ on:
         type: string
         required: true
       container-required:
+        description: The plan's container-required output, or "none" for a repository without a container
         type: string
         required: true
       container-result:
+        description: Result of the container job; leave out when container-required is "none"
         type: string
-        required: true
+        default: ''
       app-changed:
         description: The plan's app-changed output; only "false" allows skipped tests and container
         type: string
         default: ''
+      runner:
+        description: Runner label; use a self-hosted label only in private repositories
+        type: string
+        default: ubuntu-24.04
 jobs:
   gate:
     name: Required validation
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 2
     permissions: {}
     steps:
@@ -39,6 +45,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$SECURITY" = success
+          # Without a container there is nothing that could have produced a result.
+          if [[ "$REQUIRED" == none ]]; then
+            case "$CONTAINER" in ''|skipped) CONTAINER=skipped ;; *) exit 1 ;; esac
+          fi
           if [[ "$APP_CHANGED" == false ]]; then
             test "$PLAN" = success
             jq -e 'type=="array" and length>0 and all(.[]; .=="success" or .=="skipped")' <<< "$LANGUAGES" >/dev/null
@@ -47,9 +57,9 @@ jobs:
           jq -e 'type=="array" and length>0 and all(.[]; .=="success")' <<< "$LANGUAGES" >/dev/null
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             test "$PLAN" = success
-            case "$REQUIRED:$CONTAINER" in true:success|false:skipped|false:success) ;; *) exit 1 ;; esac
+            case "$REQUIRED:$CONTAINER" in true:success|false:skipped|false:success|none:skipped) ;; *) exit 1 ;; esac
           else
             # Callers that plan only pull requests report skipped here.
             test "$PLAN" = skipped || [[ "$PLAN:$APP_CHANGED" == success:true ]]
-            test "$CONTAINER" = success
+            test "$CONTAINER" = success || test "$REQUIRED:$CONTAINER" = none:skipped
           fi

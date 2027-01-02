@@ -31,7 +31,13 @@ class TestClassify(unittest.TestCase):
             ("error: POST http://127.0.0.1:18503/-/npm/v1/security/advisories/bulk - 503", "unreachable"),
             ('go: golang.org/x/vuln@v1.10.0: Get "https://proxy.golang.org/x/@v/v1.10.0.info": read tcp 10.0.0.1:1->1.1.1.1:443: wsarecv: An existing connection was forcibly closed', "unreachable"),
             ("error: POST http://registry/-/npm/v1/security/advisories/bulk - 404", "failed"),
+            ("error NU1301:   Resource temporarily unavailable (api.nuget.org:443)", "unreachable"),
+            ("error : The download of 'https://api.nuget.org/v3-flatcontainer/a/1.0.0/a.nupkg' timed out because no data was received for 60000ms.", "unreachable"),
             ("FAIL: TestSomething", "failed"),
+            ("error NU1301:   Name or service not known (api.nuget.org:443)", "unreachable"),
+            ("error:   The HTTP request to 'GET https://api.nuget.org/v3/index.json' has timed out after 100000ms.", "unreachable"),
+            ("error NU1004: The packages lock file is inconsistent with the project dependencies.", "failed"),
+            ("App.csproj: Newtonsoft.Json 12.0.1 Severity: High\nwarning: Name or service not known", "findings"),
             ("npm error code E404", "failed"),
             # Recorded from Composer 2.11, which wraps messages at 80 columns.
             ("  curl error 6 while downloading https://repo.nope.invalid/packages.json: Cou  \n  ld not resolve host: repo.nope.invalid", "unreachable"),

@@ -43,6 +43,18 @@ on:
         description: Skip the image scan and the smoke test; the caller must run image-scan.yaml afterwards
         type: boolean
         default: false
+      application:
+        description: Application slug when one repository releases several; separates the build cache and artifact names
+        type: string
+        default: ""
+      build-args:
+        description: Docker build arguments, one NAME=value per line; never secrets
+        type: string
+        default: ""
+      smoke-without-shell:
+        description: For images without a shell; checks the non-root user from outside the container
+        type: boolean
+        default: false
 
     secrets:
       registry-token:
@@ -54,9 +66,8 @@ on:
       image-digest:
         value: ${{ jobs.container.outputs.image-digest }}
 
-permissions:
-  contents: read
-
+# No permissions block: requesting packages: write here would stop callers that grant only contents: read
+# from starting. The caller sets them; only ghcr.io images need more than contents: read.
 jobs:
   container:
     name: Container Build & Security
@@ -123,6 +134,15 @@ jobs:
             go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$RUNNER_TEMP/binaries/$name" "$package"
           done < <(jq -r 'to_entries[] | [.key,.value] | @tsv' <<< "$GO_BINARIES")
 
+      # Before the build, because a base image can be private too.
+      - name: Authenticate to GitHub Container Registry
+        if: startsWith(inputs.image-name, 'ghcr.io/')
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
       - name: Build container image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -133,8 +153,9 @@ jobs:
           push: false
           tags: ${{ steps.metadata.outputs.image-tag }}
           build-contexts: ${{ inputs.go-binaries != '' && format('binaries={0}/binaries', runner.temp) || '' }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          build-args: ${{ inputs.build-args }}
+          cache-from: type=gha${{ inputs.application != '' && format(',scope={0}', inputs.application) || '' }}
+          cache-to: type=gha,mode=max${{ inputs.application != '' && format(',scope={0}', inputs.application) || '' }}
           provenance: false
           sbom: false
           labels: |
@@ -157,7 +178,9 @@ jobs:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: .platform-ci
-          sparse-checkout: /scripts/ci/
+          sparse-checkout: |
+            /scripts/ci/
+            /scripts/release/check-nonroot.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -228,6 +251,7 @@ jobs:
           CONTAINER_PORT: ${{ inputs.container-port }}
           HEALTH_PATH: ${{ inputs.health-path }}
           SMOKE_ENV: ${{ inputs.smoke-env }}
+          WITHOUT_SHELL: ${{ inputs.smoke-without-shell }}
         run: |
           set -euo pipefail
 
@@ -261,8 +285,12 @@ jobs:
             if curl -fsS --max-time 3 "http://127.0.0.1:${host_port}${HEALTH_PATH}"; then
               echo "HTTP smoke test passed"
 
-              uid="$(docker exec "$container_name" id -u)"
-              test "$uid" != "0"
+              if [[ "$WITHOUT_SHELL" == true ]]; then
+                bash .platform-ci/scripts/release/check-nonroot.sh "$container_name"
+              else
+                uid="$(docker exec "$container_name" id -u)"
+                test "$uid" != "0"
+              fi
 
               echo "Non-root verification passed"
               exit 0
@@ -282,6 +310,7 @@ jobs:
           APP_IMAGE: ${{ steps.metadata.outputs.image-tag }}
           HEALTH_PATH: ${{ inputs.health-path }}
           CONTAINER_PORT: ${{ inputs.container-port }}
+          WITHOUT_SHELL: ${{ inputs.smoke-without-shell }}
         run: |
           set -euo pipefail
           [[ "$SMOKE_COMPOSE_FILE" != /* && "$SMOKE_COMPOSE_FILE" != *..* && -f "$SMOKE_COMPOSE_FILE" ]]
@@ -307,7 +336,11 @@ jobs:
           app_id=$("${compose[@]}" ps -q app)
           test -n "$app_id"
           test "$(docker inspect --format '{{.Image}}' "$app_id")" = "$(docker image inspect --format '{{.Id}}' "$APP_IMAGE")"
-          test "$("${compose[@]}" exec -T app id -u | tr -d '\r')" != 0
+          if [[ "$WITHOUT_SHELL" == true ]]; then
+            bash .platform-ci/scripts/release/check-nonroot.sh "$app_id"
+          else
+            test "$("${compose[@]}" exec -T app id -u | tr -d '\r')" != 0
+          fi
           address=$("${compose[@]}" port app "$CONTAINER_PORT")
           [[ "$address" =~ ^127\.0\.0\.1:[0-9]+$ ]]
           for attempt in {1..30}; do
@@ -329,7 +362,7 @@ jobs:
         if: ${{ always() && !inputs.flash }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: container-security-${{ github.run_id }}
+          name: container-security-${{ inputs.application != '' && format('{0}-', inputs.application) || '' }}${{ github.run_id }}
           path: |
             trivy-report.json
             sbom.cdx.json
@@ -337,7 +370,7 @@ jobs:
           retention-days: 30
 
       - name: Authenticate to Docker Hub
-        if: inputs.publish && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: inputs.publish && github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(inputs.image-name, 'ghcr.io/')
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: docker.io

@@ -2,7 +2,7 @@
 import json, os, re, subprocess, sys
 
 # Dependency manifests and lockfiles of every supported ecosystem, matched on the file name.
-DEPENDENCY_FILES=re.compile(r'(package(-lock)?\.json|bun\.lockb?|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|\.yarnrc\.yml|\.npmrc|go\.(mod|sum|work(\.sum)?)|pom\.xml|(build|settings)\.gradle(\.kts)?|gradle\.(lockfile|properties)|composer\.(json|lock)|pyproject\.toml|(uv|poetry|Pipfile)\.lock|Pipfile|requirements[^/]*\.txt|pubspec\.(yaml|lock)|.*\.(cs|fs|vb)proj|packages\.lock\.json|Directory\.(Packages|Build)\.props|global\.json)',re.IGNORECASE)
+DEPENDENCY_FILES=re.compile(r'(package(-lock)?\.json|bun\.lockb?|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|\.yarnrc\.yml|\.npmrc|go\.(mod|sum|work(\.sum)?)|pom\.xml|(build|settings)\.gradle(\.kts)?|gradle\.(lockfile|properties)|composer\.(json|lock)|pyproject\.toml|(uv|poetry|Pipfile)\.lock|Pipfile|requirements[^/]*\.txt|pubspec\.(yaml|lock)|.*\.(cs|fs|vb)proj|.*\.slnx?|packages\.(config|lock\.json)|Directory\.(Packages|Build)\.props|Directory\.Build\.targets|global\.json|dotnet-tools\.json|nuget\.config)',re.IGNORECASE)
 # Always part of the application, whatever the caller's non-app-paths say.
 ALWAYS_APP=re.compile(r'\.github/workflows/.*|(.*/)?(Dockerfile[^/]*|[^/]*\.Dockerfile|\.dockerignore|\.gitignore|\.gitattributes|(docker-)?compose[^/]*\.ya?ml)',re.IGNORECASE)
 FILE_MODES=('100644','100755')
@@ -48,16 +48,25 @@ def raw_changes(cwd,old,new):
 def gh_api(path):
     return json.loads(subprocess.check_output(['gh','api',path],timeout=60))
 
+def baseline_jobs(value):
+    """One job name, or a JSON array of names that must all succeed in the same run."""
+    if not value.startswith('['): return [value]
+    names=json.loads(value)
+    if not names or not all(isinstance(n,str) for n in names) or len(set(names))!=len(names): raise ValueError('invalid baseline-job')
+    return names
+
 def baseline_sha(cwd,env,api):
-    """Head of the newest push run on main whose baseline job succeeded and that HEAD contains."""
+    """Head of the newest push run on main whose baseline jobs succeeded and that HEAD contains."""
+    wanted=set(baseline_jobs(env['BASELINE_JOB']))
     repo=env['GITHUB_REPOSITORY']
     workflow=env['GITHUB_WORKFLOW_REF'].split('@')[0].rsplit('/',1)[1]
     for run in api(f'repos/{repo}/actions/workflows/{workflow}/runs?branch=main&event=push&per_page=100')['workflow_runs']:
         sha=run['head_sha']
         if not re.fullmatch(r'[0-9a-f]{40}',sha): raise ValueError('invalid run SHA')
         if subprocess.run(['git','merge-base','--is-ancestor',sha,'HEAD'],cwd=cwd,capture_output=True).returncode: continue
+        # Only the first page: a job beyond it counts as missing, which makes the baseline older, never newer.
         jobs=api(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100")['jobs']
-        if any(j['name']==env['BASELINE_JOB'] and j['conclusion']=='success' for j in jobs): return sha
+        if wanted<={j['name'] for j in jobs if j['conclusion']=='success'}: return sha
     raise ValueError('no successful baseline run')
 
 def unreleased(cwd,env,api):

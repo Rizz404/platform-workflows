@@ -15,6 +15,22 @@ on:
         description: Release straight to production without staging; only with the automatic policy
         type: boolean
         default: false
+      application:
+        description: Application slug; uses the environments <application>-staging and <application>-production and replaces CD_APPLICATION
+        type: string
+        default: ''
+      image-repository:
+        description: Replaces CD_IMAGE_REPOSITORY
+        type: string
+        default: ''
+      required-jobs:
+        description: JSON array that replaces CD_REQUIRED_JOBS
+        type: string
+        default: ''
+      release-evidence:
+        description: attestation, or github-run for a private repository (weaker, no signature)
+        type: string
+        default: attestation
     secrets:
       CD_SSH_KEY:
         required: false
@@ -31,8 +47,14 @@ jobs:
       - shell: bash
         env:
           POLICY: ${{ inputs.policy }}
+          FLASH: ${{ inputs.flash }}
+          EVIDENCE: ${{ inputs.release-evidence }}
         run: |
           case "$POLICY" in ci-only|manual|automatic) ;; *) exit 1 ;; esac
+          case "$EVIDENCE:$FLASH" in
+            attestation:*|github-run:false) ;;
+            *) echo "::error::unknown release evidence, or a flash release without an attestation"; exit 1 ;;
+          esac
 
   staging:
     needs: policy
@@ -47,6 +69,10 @@ jobs:
       operation: stage
       target: staging
       metadata: ${{ inputs.metadata }}
+      application: ${{ inputs.application }}
+      image-repository: ${{ inputs.image-repository }}
+      required-jobs: ${{ inputs.required-jobs }}
+      release-evidence: ${{ inputs.release-evidence }}
     secrets:
       CD_SSH_KEY: ${{ secrets.CD_SSH_KEY }}
       CD_KNOWN_HOSTS: ${{ secrets.CD_KNOWN_HOSTS }}
@@ -67,6 +93,10 @@ jobs:
       operation: ${{ inputs.flash && 'direct' || 'promote' }}
       target: production
       metadata: ${{ inputs.metadata }}
+      application: ${{ inputs.application }}
+      image-repository: ${{ inputs.image-repository }}
+      required-jobs: ${{ inputs.required-jobs }}
+      release-evidence: ${{ inputs.release-evidence }}
     secrets:
       CD_SSH_KEY: ${{ secrets.CD_SSH_KEY }}
       CD_KNOWN_HOSTS: ${{ secrets.CD_KNOWN_HOSTS }}
@@ -79,6 +109,9 @@ jobs:
     uses: ./.github/workflows/deployment-record.yaml
     with:
       evidence: ${{ needs.staging.outputs.evidence }}
+      application: ${{ inputs.application }}
+      image-repository: ${{ inputs.image-repository }}
+      release-evidence: ${{ inputs.release-evidence }}
     secrets:
       CD_APP_PRIVATE_KEY: ${{ secrets.CD_APP_PRIVATE_KEY }}
 
@@ -90,5 +123,8 @@ jobs:
     uses: ./.github/workflows/deployment-record.yaml
     with:
       evidence: ${{ needs.production.outputs.evidence }}
+      application: ${{ inputs.application }}
+      image-repository: ${{ inputs.image-repository }}
+      release-evidence: ${{ inputs.release-evidence }}
     secrets:
       CD_APP_PRIVATE_KEY: ${{ secrets.CD_APP_PRIVATE_KEY }}

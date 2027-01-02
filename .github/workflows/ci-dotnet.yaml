@@ -1,0 +1,133 @@
+name: Reusable .NET CI
+
+on:
+  workflow_call:
+    inputs:
+      dotnet-version:
+        description: Exact .NET SDK version that generated the lockfiles; web projects lock a package that follows it
+        type: string
+        required: true
+      working-directory:
+        description: Directory the solution path is relative to
+        type: string
+        default: "."
+      solution:
+        description: Path to the .slnx or .sln file
+        type: string
+        required: true
+      run-tests:
+        description: Run dotnet test
+        type: boolean
+        default: true
+      sql-server-env:
+        description: Name of the environment variable that receives the connection string (without Database) of a disposable SQL Server during the tests; empty starts none
+        type: string
+        default: ""
+      skip:
+        description: Skip the job without changing its check name (non-app change)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  dotnet:
+    name: .NET CI
+    if: ${{ !cancelled() && !inputs.skip }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+
+    env:
+      SOLUTION: ${{ inputs.solution }}
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      # Lingering build nodes keep the output pipes of the wrapper scripts open.
+      MSBUILDDISABLENODEREUSE: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Checkout platform scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .platform-ci
+          sparse-checkout: |
+            /scripts/ci/transient.py
+            /scripts/ci/dotnet.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # Before setup-dotnet, whose cache fails with a vague error when there is no lockfile.
+      - name: Require lockfiles
+        run: python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/ci/dotnet.py" lockfiles "$SOLUTION"
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ inputs.dotnet-version }}
+          cache: true
+          cache-dependency-path: ${{ inputs.working-directory }}/**/packages.lock.json
+        env:
+          # The runner image has newer SDKs, which would be picked over the requested one.
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+
+      - name: Restore dependencies
+        run: |
+          # setup-dotnet fails to save its cache when a solution without packages never creates the folder.
+          mkdir -p "${NUGET_PACKAGES:-$HOME/.nuget/packages}"
+          python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/ci/transient.py" --label "dotnet restore" --delays 15,30 --attempt-timeout 240 --on-unreachable fail -- dotnet restore "$SOLUTION" --locked-mode
+
+      - name: Check formatting
+        run: dotnet format "$SOLUTION" --verify-no-changes --no-restore
+
+      - name: Build application
+        run: dotnet build "$SOLUTION" --no-restore --configuration Release
+
+      - name: Start SQL Server
+        if: inputs.run-tests && inputs.sql-server-env != ''
+        env:
+          SQL_ENV: ${{ inputs.sql-server-env }}
+          SQL_IMAGE: mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff
+        run: |
+          if ! [[ "$SQL_ENV" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+            echo "Invalid sql-server-env: $SQL_ENV" >&2
+            exit 1
+          fi
+          # The prefix adds the upper case letter that the SQL Server password policy needs.
+          password="Ci$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/ci/transient.py" --label "docker pull" --delays 15,30 --attempt-timeout 300 --on-unreachable fail -- docker pull --quiet "$SQL_IMAGE"
+          MSSQL_SA_PASSWORD="$password" docker run --detach --name ci-sqlserver --publish 127.0.0.1:1433:1433 --env ACCEPT_EULA=Y --env MSSQL_SA_PASSWORD "$SQL_IMAGE"
+          for _ in $(seq 60); do
+            if SQLCMDPASSWORD="$password" docker exec --env SQLCMDPASSWORD ci-sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -l 2 -Q "SELECT 1" >/dev/null 2>&1; then
+              echo "$SQL_ENV=Server=127.0.0.1,1433;User Id=sa;Password=$password;TrustServerCertificate=True" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs ci-sqlserver
+          echo "SQL Server did not become ready" >&2
+          exit 1
+
+      - name: Run tests
+        if: inputs.run-tests
+        run: dotnet test "$SOLUTION" --no-build --configuration Release
+
+      # Skipped with a warning only when the NuGet source is unreachable; real findings still fail.
+      - name: Audit dependencies
+        run: python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/ci/transient.py" --label "nuget audit" --delays 30,60 --attempt-timeout 120 -- python3 "$GITHUB_WORKSPACE/.platform-ci/scripts/ci/dotnet.py" audit "$SOLUTION"
+
+      # Whole working tree, so a formatter or generator that rewrites tracked files fails the job.
+      - name: Verify working tree unchanged
+        run: git diff --exit-code

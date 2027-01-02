@@ -5,6 +5,18 @@ on:
       evidence:
         type: string
         required: true
+      application:
+        description: Application slug; replaces CD_APPLICATION
+        type: string
+        default: ''
+      image-repository:
+        description: Replaces CD_IMAGE_REPOSITORY
+        type: string
+        default: ''
+      release-evidence:
+        description: attestation, or github-run for a private repository (weaker, no signature)
+        type: string
+        default: attestation
     secrets:
       CD_APP_PRIVATE_KEY:
         required: true
@@ -46,8 +58,9 @@ jobs:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           EVIDENCE: ${{ inputs.evidence }}
           SOURCE_REPO: ${{ github.repository }}
-          CD_APPLICATION: ${{ vars.CD_APPLICATION }}
-          CD_IMAGE_REPOSITORY: ${{ vars.CD_IMAGE_REPOSITORY }}
+          CD_APPLICATION: ${{ inputs.application || vars.CD_APPLICATION }}
+          CD_IMAGE_REPOSITORY: ${{ inputs.image-repository || vars.CD_IMAGE_REPOSITORY }}
+          RELEASE_EVIDENCE: ${{ inputs.release-evidence }}
           CD_INFRA_OWNER: ${{ vars.CD_INFRA_OWNER }}
           CD_INFRA_REPOSITORY: ${{ vars.CD_INFRA_REPOSITORY }}
           CD_BOT_LOGIN: ${{ vars.CD_BOT_LOGIN }}
