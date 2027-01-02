@@ -11,6 +11,22 @@ on:
       metadata:
         type: string
         default: ''
+      application:
+        description: Application slug; uses the environment <application>-<target> and replaces CD_APPLICATION
+        type: string
+        default: ''
+      image-repository:
+        description: Replaces CD_IMAGE_REPOSITORY
+        type: string
+        default: ''
+      required-jobs:
+        description: JSON array that replaces CD_REQUIRED_JOBS
+        type: string
+        default: ''
+      release-evidence:
+        description: attestation, or github-run for a private repository (weaker, no signature)
+        type: string
+        default: attestation
     secrets:
       CD_SSH_KEY:
         required: true
@@ -30,7 +46,7 @@ jobs:
       actions: read
       attestations: read
       id-token: write
-    environment: ${{ inputs.target }}
+    environment: ${{ inputs.application != '' && format('{0}-{1}', inputs.application, inputs.target) || inputs.target }}
     outputs:
       evidence: ${{ steps.ssh.outputs.evidence }}
     steps:
@@ -46,6 +62,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           METADATA: ${{ inputs.metadata }}
+          APPLICATION: ${{ inputs.application }}
+          RELEASE_EVIDENCE: ${{ inputs.release-evidence }}
+          INPUT_IMAGE_REPOSITORY: ${{ inputs.image-repository }}
+          INPUT_REQUIRED_JOBS: ${{ inputs.required-jobs }}
           IMAGE_REPOSITORY: ${{ vars.CD_IMAGE_REPOSITORY }}
           REQUIRED_JOBS: ${{ vars.CD_REQUIRED_JOBS }}
           RELEASE_WORKFLOW_ID: ${{ vars.CD_RELEASE_WORKFLOW_ID }}
@@ -78,7 +98,7 @@ jobs:
           TARGET: ${{ inputs.target }}
           METADATA: ${{ inputs.metadata }}
           RELEASE_ORDER: ${{ steps.verify.outputs.release_order }}
-          APPLICATION: ${{ vars.CD_APPLICATION }}
+          APPLICATION: ${{ inputs.application || vars.CD_APPLICATION }}
           HOST: ${{ vars.CD_HOST }}
           TS_OUTCOME: ${{ steps.tailnet.outcome }}
           TS_HOST: ${{ vars.CD_TS_HOST }}

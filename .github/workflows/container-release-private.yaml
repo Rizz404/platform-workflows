@@ -1,0 +1,136 @@
+name: Reusable Private Container Release
+# For private repositories without artifact attestations: publishes to ghcr.io and records GitHub run evidence.
+# Separate from container-release.yaml, because packages: write there would stop its existing callers from starting.
+
+on:
+  workflow_call:
+    inputs:
+      application:
+        description: Application slug registered on the target host
+        type: string
+        required: true
+      image-name:
+        description: ghcr.io/<repository owner>/<image>
+        type: string
+        required: true
+      context:
+        type: string
+        default: "."
+      dockerfile:
+        type: string
+        default: Dockerfile
+      container-port:
+        type: number
+        default: 8080
+      health-path:
+        type: string
+        default: /api/health
+      smoke-env:
+        type: string
+        default: ""
+      smoke-compose-file:
+        type: string
+        default: ""
+      smoke-without-shell:
+        description: For images without a shell; checks the non-root user from outside the container
+        type: boolean
+        default: false
+      build-args:
+        description: Docker build arguments, one NAME=value per line; never secrets
+        type: string
+        default: ""
+      go-version:
+        type: string
+        default: ""
+      go-binaries:
+        type: string
+        default: ""
+      publish:
+        type: boolean
+        default: false
+
+    outputs:
+      image-digest:
+        value: ${{ jobs.build.outputs.image-digest }}
+      metadata:
+        description: Release metadata candidate (JSON)
+        value: ${{ jobs.metadata.outputs.metadata }}
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    name: Private repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Check repository, application and registry
+        shell: bash
+        env:
+          PRIVATE: ${{ github.event.repository.private }}
+          APPLICATION: ${{ inputs.application }}
+          IMAGE_NAME: ${{ inputs.image-name }}
+        run: |
+          set -euo pipefail
+          if [[ "$PRIVATE" != true ]]; then
+            echo "::error::public repositories must use container-release.yaml, which signs provenance"
+            exit 1
+          fi
+          [[ "$APPLICATION" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]
+          [[ "$IMAGE_NAME" == "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/"* ]]
+
+  build:
+    # verify.py finds the jobs of an application by these names.
+    name: ${{ inputs.application }} / Build
+    needs: guard
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/container-build.yaml
+    with:
+      application: ${{ inputs.application }}
+      image-name: ${{ inputs.image-name }}
+      context: ${{ inputs.context }}
+      dockerfile: ${{ inputs.dockerfile }}
+      container-port: ${{ inputs.container-port }}
+      health-path: ${{ inputs.health-path }}
+      smoke-env: ${{ inputs.smoke-env }}
+      smoke-compose-file: ${{ inputs.smoke-compose-file }}
+      smoke-without-shell: ${{ inputs.smoke-without-shell }}
+      build-args: ${{ inputs.build-args }}
+      go-version: ${{ inputs.go-version }}
+      go-binaries: ${{ inputs.go-binaries }}
+      publish: ${{ inputs.publish }}
+
+  metadata:
+    name: ${{ inputs.application }} / Release metadata
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      metadata: ${{ steps.generate.outputs.metadata }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - id: generate
+        env:
+          RELEASE_EVIDENCE: github-run
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+          APPLICATION: ${{ inputs.application }}
+          IMAGE_REPO: ${{ inputs.image-name }}
+          IMAGE_REF: ${{ needs.build.outputs.image-digest }}
+        run: python3 scripts/release/release.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-metadata-${{ inputs.application }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-metadata.json
+          if-no-files-found: error
+          retention-days: 30
