@@ -128,7 +128,7 @@ Lihat juga [SECURITY.md](../SECURITY.md).
 
 - Image hanya `linux/amd64`. Attestation hanya untuk image Docker Hub; rilis `ghcr.io` hanya untuk repository private dan tidak bertanda tangan.
 - Selain `pr-plan.yaml`, `source-security.yaml`, dan `ci-gate.yaml`, semua workflow hanya berjalan di runner GitHub.
-- Penerimaan metadata schema version 2 oleh runtime host tidak bisa diverifikasi dari repository ini.
+- Kode `platform-infra` menerima metadata schema version 2 dan image `ghcr.io` bila `release_evidence: "github-run"` diset di host. Apakah versi itu sudah dipasang dan diuji di host tidak bisa diverifikasi.
 - Perilaku di host (backup, health check, pemulihan image, flash `direct`) ada di `platform-infra` dan tidak bisa diverifikasi dari repository ini.
 - Dependency pnpm, Yarn, dan Composer tidak di-cache antar run.
 - `record.py` bisa menunggu dua kali 10 menit pada kondisi gagal, sedangkan timeout job-nya 15 menit.

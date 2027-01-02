@@ -28,7 +28,7 @@ Untuk agent: selesaikan dulu [Implementing CI/CD From This Repository](../README
 | Repository private tanpa artifact attestation | [Repository private](#repository-private-tanpa-attestation) |
 | Stack selain Go + React + SQLite, atau package manager selain npm | Juga [Penyesuaian stack](#penyesuaian-stack-dan-package-manager) |
 
-Jalur server menempatkan staging dan production satu aplikasi di host yang sama. Yang didukung: Go, Node.js, Java (Maven), dan PHP (Composer), dengan SQLite, PostgreSQL (Flyway atau goose), atau tanpa database. Selain itu perlu pekerjaan di platform dulu; mulai dari `ci-only`. Jalur server juga butuh akses ke repository private `platform-infra`.
+Jalur server menempatkan staging dan production satu aplikasi di host yang sama. Yang didukung: Go, Node.js, Java (Maven), dan PHP (Composer), dengan SQLite, PostgreSQL (Flyway, goose, atau Drizzle), atau tanpa database. Selain itu perlu pekerjaan di platform dulu; mulai dari `ci-only`. Jalur server juga butuh akses ke repository private `platform-infra`.
 
 ## Setup caller
 
@@ -1017,13 +1017,13 @@ Expected protected PR/main validation, artifact bila perlu, tidak ada deploy cre
 
 ## Repository private tanpa attestation
 
-[container-release-private.yaml](../.github/workflows/container-release-private.yaml) merilis image ke `ghcr.io` dengan bukti GitHub run. Buktinya lebih lemah daripada signed attestation (lihat [Rilis dan verifikasi](ARCHITECTURE.md#rilis-dan-verifikasi)). Belum ada contoh caller dan jalur ini belum diuji end-to-end, termasuk sisi host.
+[container-release-private.yaml](../.github/workflows/container-release-private.yaml) merilis image ke `ghcr.io` dengan bukti GitHub run. Buktinya lebih lemah daripada signed attestation (lihat [Rilis dan verifikasi](ARCHITECTURE.md#rilis-dan-verifikasi)). Kode host di `platform-infra` sudah mendukungnya, tetapi belum ada contoh caller, dan pemasangan serta pengujian di host tidak bisa diverifikasi.
 
 1. Job pemanggil memberi `contents: read` dan `packages: write`, mengisi `application` dan `image-name: ghcr.io/<owner>/<image>`, dengan `publish` hanya pada push ke `main`. Beberapa aplikasi dalam satu repository memakai satu job per aplikasi.
 2. Ke `delivery.yaml`, kirim `release-evidence: github-run`, `application`, `image-repository`, `required-jobs` (JSON array yang memuat dua job rilis aplikasi itu, lihat [API](API.md#container-release-privateyaml)), dan `metadata`. `flash` tidak didukung.
 3. Buat environment `<application>-staging` dan `<application>-production` berisi secret dan variable deployment. `CD_RELEASE_WORKFLOW_ID` tetap dipakai; `deployment-records` tetap satu environment.
 4. Pada workflow manual (promote, rollback, sync record), teruskan input yang sama; contoh di `examples/phase16/` belum memuatnya.
-5. Host harus bisa pull image private dari `ghcr.io` dan menerima metadata schema version 2. Keduanya diatur di `platform-infra`.
+5. Di host: pasang runtime `platform-infra` versi yang mendukung schema version 2, set `release_evidence: "github-run"` pada konfigurasi staging dan production, dan login `ghcr.io` sebagai `root` dengan akses baca.
 
 Pin `container-release-private.yaml` dan workflow deployment ke commit SHA yang sama, karena verifier mencocokkannya. `image-scan.yaml` tidak bisa dipakai untuk image private; scan dilakukan sebelum publish.
 
@@ -1053,7 +1053,7 @@ Dockerfile [A2](#a22-dockerfile-dan-konfigurasi-build) memakai `npm ci`. Bila on
 - Solution tanpa project test: `run-tests: false`.
 - Test yang butuh SQL Server: isi `sql-server-env` dengan nama variabel yang dibaca test. Nilainya connection string SQL authentication tanpa `Database`.
 
-Jalur server di panduan ini tidak punya adapter SQL Server, jadi aplikasi yang memakai SQL Server di production berhenti di CI.
+`platform-infra` tidak punya adapter SQL Server (backup dan fingerprint schema), jadi aplikasi yang memakai SQL Server di production berhenti di CI.
 
 ### Flutter
 

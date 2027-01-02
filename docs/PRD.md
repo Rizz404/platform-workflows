@@ -14,7 +14,7 @@
 | F8 | Flash release | Opsional | Selesai | 2026-12-29 | Belum ada contoh caller |
 | F9 | Python, Java Gradle | Opsional | Rencana | | Saat ada repository yang butuh |
 | F10 | Rilis APK Android (Flutter) | Opsional | Selesai | 2027-01-02 | Hanya unit test; belum ada regression workflow rilis |
-| F11 | Rilis private tanpa attestation, multi-aplikasi | Opsional | Selesai | 2027-01-02 | Sisi platform saja; belum diuji end-to-end |
+| F11 | Rilis private tanpa attestation, multi-aplikasi | Opsional | Selesai | 2027-01-02 | Didukung di workflow dan kode host; belum diuji end-to-end |
 
 ## Masalah
 
@@ -111,5 +111,5 @@ Merge ke `main` pada aplikasi dengan `policy: automatic` sampai ke production ta
 ### F11. Rilis private tanpa attestation
 - **Masalah:** repository private tanpa artifact attestation tidak bisa memakai jalur deployment.
 - **Hasil:** image `ghcr.io` diverifikasi dengan bukti GitHub run; beberapa aplikasi bisa dirilis dari satu repository.
-- **Batasan:** tanpa tanda tangan, tanpa flash release, tanpa contoh caller dan regression; dukungan host belum diverifikasi.
+- **Batasan:** tanpa tanda tangan, tanpa flash release, tanpa contoh caller dan regression; didukung di kode `platform-infra`, tetapi pemasangan dan pengujian di host belum diverifikasi.
 - **Bukti:** `3064622`; `container-release-private.yaml`, `scripts/release/verify.py`, `test_run_evidence.py`.
