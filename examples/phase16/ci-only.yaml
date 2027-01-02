@@ -1,0 +1,60 @@
+name: Continuous Integration
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'ci-main' }}
+  cancel-in-progress: false
+  queue: max
+
+# A library, CLI or other repository without a container: no container, image-scan or delivery job.
+# Private repositories can pass "runner" to plan, source-security and test.
+jobs:
+  plan:
+    name: PR validation plan
+    permissions:
+      contents: read
+      actions: read
+    uses: Rizz404/platform-workflows/.github/workflows/pr-plan.yaml@__PLATFORM_SHA__
+    with:
+      force-full: true
+      non-app-paths: "[]"
+      baseline-job: Build and Test / Required validation
+
+  backend:
+    name: Backend
+    needs: plan
+    if: ${{ !cancelled() }}
+    uses: Rizz404/platform-workflows/.github/workflows/ci-go.yaml@__PLATFORM_SHA__
+    with:
+      skip: ${{ needs.plan.result == 'success' && needs.plan.outputs.app-changed == 'false' }}
+      go-version: "1.27.5"
+      working-directory: .
+
+  source-security:
+    name: Source Security
+    needs: plan
+    if: ${{ !cancelled() }}
+    uses: Rizz404/platform-workflows/.github/workflows/source-security.yaml@__PLATFORM_SHA__
+    with:
+      secrets-only: ${{ needs.plan.result == 'success' && needs.plan.outputs.app-changed == 'false' }}
+
+  test:
+    name: Build and Test
+    needs: [plan, backend, source-security]
+    if: ${{ always() }}
+    permissions: {}
+    uses: Rizz404/platform-workflows/.github/workflows/ci-gate.yaml@__PLATFORM_SHA__
+    with:
+      language-results: '["${{ needs.backend.result }}"]'
+      security-result: ${{ needs.source-security.result }}
+      plan-result: ${{ needs.plan.result }}
+      container-required: none
+      app-changed: ${{ needs.plan.outputs.app-changed }}

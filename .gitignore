@@ -6,3 +6,5 @@ coverage/
 coverage.out
 *.class
 __pycache__
+bin/
+obj/

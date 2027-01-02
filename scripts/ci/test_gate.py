@@ -36,6 +36,33 @@ class TestGate(unittest.TestCase):
         self.assertFalse(self.passes(plan='failure',app=''))
         self.assertFalse(self.passes(plan='success',app=''))
 
+    def test_repository_without_a_container(self):
+        for event,plan in (('push','success'),('push','skipped'),('pull_request','success')):
+            for container in ('','skipped'):
+                with self.subTest(event=event,plan=plan,container=container):
+                    self.assertTrue(self.passes(event=event,plan=plan,required='none',container=container,app='' if plan=='skipped' else 'true'))
+        for event in ('push','pull_request'):
+            self.assertTrue(self.passes(event=event,languages='["skipped"]',required='none',container='',app='false'))
+
+    def test_no_container_rejects_a_container_result(self):
+        for event in ('push','pull_request'):
+            for app in ('true','false'):
+                for container in ('success','failure','cancelled'):
+                    with self.subTest(event=event,app=app,container=container):
+                        self.assertFalse(self.passes(event=event,required='none',container=container,app=app))
+
+    def test_no_container_still_needs_tests_security_and_plan(self):
+        for event in ('push','pull_request'):
+            for bad in (dict(languages='["failure"]'),dict(languages='["skipped"]'),dict(languages='[]'),dict(security='failure'),dict(plan='failure')):
+                with self.subTest(event=event,**bad): self.assertFalse(self.passes(event=event,required='none',container='',**bad))
+
+    def test_only_the_exact_value_allows_a_missing_container(self):
+        for required in ('','None','NONE','no','false','true'):
+            with self.subTest(required=required):
+                self.assertFalse(self.passes(required=required,container=''))
+                self.assertFalse(self.passes(required=required,container='skipped'))
+                self.assertFalse(self.passes(event='pull_request',required=required,container=''))
+
     def test_pull_request(self):
         self.assertTrue(self.passes(event='pull_request',required='false',container='skipped'))
         self.assertFalse(self.passes(event='pull_request',required='true',container='skipped'))

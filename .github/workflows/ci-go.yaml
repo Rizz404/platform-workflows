@@ -11,6 +11,10 @@ on:
         description: Go toolchain version
         type: string
         required: true
+      race:
+        description: Run the tests with the race detector (enables CGO for the tests only)
+        type: boolean
+        default: false
       skip:
         description: Skip the job without changing its check name (non-app change)
         type: boolean
@@ -72,7 +76,14 @@ jobs:
         run: go vet ./...
 
       - name: Run tests
-        run: go test -count=1 -cover ./...
+        env:
+          RACE: ${{ inputs.race }}
+        run: |
+          if [ "$RACE" = true ]; then
+            CGO_ENABLED=1 go test -race -count=1 -cover ./...
+          else
+            go test -count=1 -cover ./...
+          fi
 
       - name: Build application
         run: go build ./...

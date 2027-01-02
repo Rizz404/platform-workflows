@@ -1,11 +1,15 @@
-import contextlib, io, os, shutil, subprocess, tempfile, unittest
+import contextlib, io, json, os, shutil, subprocess, tempfile, unittest
 from unittest import mock
 
 import plan
-from plan import affects_app, app_changed, flash_release, requires_container
+from plan import affects_app, app_changed, baseline_jobs, flash_release, requires_container
 
 PATTERNS=r'["README\\.md","docs/.*"]'
 JOB='Delivery / production / Deploy or recover'
+API='Delivery API / production / Deploy or recover'
+BOT='Delivery bot / production / Deploy or recover'
+BOTH=json.dumps([API,BOT])
+INVALID_BASELINES=('[]','[1]','["a",1]','[null]','[["a"]]','["a","a"]','[','["a",]','[Delivery] deploy')
 
 
 class TestPlan(unittest.TestCase):
@@ -14,7 +18,7 @@ class TestPlan(unittest.TestCase):
         for changes,expected in [([('M','frontend/src/App.tsx')],False),([('M','README.md')],False),([('A','frontend/src/App.tsx')],True),([('M','Dockerfile')],True),([('M','frontend/src/config/App.tsx')],True),([('M','frontend/src/App.tsx'),('M','frontend/package-lock.json')],True),([],True)]:
             with self.subTest(changes=changes): self.assertEqual(requires_container(changes,patterns),expected)
         broad=[r'.*']
-        for name in ('bun.lock','bun.lockb','pnpm-lock.yaml','yarn.lock','.yarnrc.yml','backend/go.sum','backend/go.mod','api/build.gradle.kts','composer.lock','uv.lock','requirements-dev.txt','app/pubspec.lock','src/App.csproj','Directory.Packages.props','frontend/package-lock.json'):
+        for name in ('bun.lock','bun.lockb','pnpm-lock.yaml','yarn.lock','.yarnrc.yml','backend/go.sum','backend/go.mod','api/build.gradle.kts','composer.lock','uv.lock','requirements-dev.txt','app/pubspec.lock','src/App.csproj','Directory.Packages.props','App.sln','App.slnx','src/packages.lock.json','.config/dotnet-tools.json','NuGet.Config','packages.config','Directory.Build.targets','frontend/package-lock.json'):
             with self.subTest(dependency_file=name): self.assertTrue(requires_container([('M',name)],broad))
         self.assertFalse(requires_container([('M','frontend/src/lock.ts')],broad))
         self.assertTrue(requires_container([('M','README.md')],patterns,True))
@@ -183,6 +187,92 @@ class TestFlash(Repo):
         self.assertTrue(self.flash())
 
 
+class TestSeveralBaselineJobs(Repo):
+    def setUp(self):
+        super().setUp()
+        self.runs=[]
+        self.release(self.base,'success','success')
+
+    def release(self,sha,api,bot):
+        """A None conclusion leaves the job out, as for a skipped reusable workflow call."""
+        self.runs.insert(0,(sha,[{'name':n,'conclusion':c} for n,c in ((API,api),(BOT,bot)) if c]))
+
+    def changed_after(self,api,bot):
+        self.release(self.commit({'main.go':'package main // two\n'}),api,bot)
+        self.commit({'README.md':'two\n'})
+        return self.changed(BASELINE_JOB=BOTH)
+
+    def test_both_deliveries_succeeded(self):
+        self.assertFalse(self.changed_after('success','success'))
+
+    def test_one_delivery_did_not_succeed(self):
+        for api,bot in (('success','failure'),('failure','success'),('success','cancelled'),('success','skipped'),('success',None),(None,'success'),(None,None)):
+            with self.subTest(api=api,bot=bot):
+                self.setUp()
+                self.assertTrue(self.changed_after(api,bot))
+
+    def test_successes_of_different_runs_are_not_combined(self):
+        self.release(self.commit({'main.go':'package main // two\n'}),'success','failure')
+        self.release(self.commit({'README.md':'two\n'}),'failure','success')
+        self.commit({'README.md':'three\n'})
+        self.assertTrue(self.changed(BASELINE_JOB=BOTH))
+
+    def test_single_string_is_one_job_name(self):
+        for name in (JOB,'Backend / Go CI','Deploy [production], then "record"'):
+            with self.subTest(name=name): self.assertEqual(baseline_jobs(name),[name])
+        self.release(self.commit({'main.go':'package main // two\n'}),'success','failure')
+        self.commit({'README.md':'two\n'})
+        self.assertFalse(self.changed(BASELINE_JOB=API))
+        self.assertTrue(self.changed(BASELINE_JOB=BOT))
+
+    def test_invalid_list_is_an_error(self):
+        self.commit({'README.md':'two\n'})
+        for value in INVALID_BASELINES:
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError): self.changed(BASELINE_JOB=value)
+                with self.assertRaises(ValueError): flash_release(self.dir,self.env(FLASH_LABEL='flash',BASELINE_JOB=value),lambda path: [{'merged_at':'t','merge_commit_sha':path.split('/')[-2],'base':{'ref':'main'},'labels':[{'name':'flash'}]}])
+
+    def test_job_beyond_the_first_page_is_not_assumed_successful(self):
+        def first_page(path):
+            data=self.api(path)
+            if '/jobs?' in path:
+                self.assertIn('per_page=100',path)
+                data={'jobs':data['jobs'][:100]}
+            return data
+        sha=self.commit({'main.go':'package main // two\n'})
+        filler=[{'name':f'job {i}','conclusion':'success'} for i in range(99)]
+        self.runs.insert(0,(sha,[{'name':API,'conclusion':'success'},*filler,{'name':BOT,'conclusion':'success'}]))
+        self.commit({'README.md':'two\n'})
+        self.assertFalse(self.changed(BASELINE_JOB=BOTH))
+        self.assertTrue(app_changed(self.dir,self.env(BASELINE_JOB=BOTH),first_page))
+
+
+class TestFlashWithSeveralDeliveries(Repo):
+    def setUp(self):
+        super().setUp()
+        self.runs=[]
+
+    def release(self,sha,bot):
+        self.runs.insert(0,(sha,[{'name':API,'conclusion':'success'},{'name':BOT,'conclusion':bot}]))
+
+    def api(self,path):
+        if path.endswith('/pulls'):
+            return [{'merged_at':'t','merge_commit_sha':path.split('/')[-2],'base':{'ref':'main'},'labels':[{'name':'flash'}]}]
+        return super().api(path)
+
+    def flash_after(self,bot):
+        self.release(self.base,'success')
+        self.release(self.commit({'main.go':'package main // two\n'}),bot)
+        self.commit({'main.go':'package main // three\n'})
+        with contextlib.redirect_stdout(io.StringIO()): return flash_release(self.dir,self.env(FLASH_LABEL='flash',BASELINE_JOB=BOTH),self.api)
+
+    def test_both_deliveries_succeeded(self):
+        self.assertTrue(self.flash_after('success'))
+
+    def test_one_failed_delivery_takes_the_normal_path(self):
+        self.assertFalse(self.flash_after('failure'))
+
+
 class TestPullRequest(Repo):
     def merge(self,files):
         self.git('switch','-qc','feature')
@@ -217,6 +307,12 @@ class TestMain(Repo):
 
     def test_api_failure_runs_everything(self):
         self.assertEqual(self.outputs(FLASH_LABEL='flash'),'required=true\napp_changed=true\nflash=false\n')
+
+    def test_invalid_baseline_list_runs_everything(self):
+        for value in INVALID_BASELINES:
+            with self.subTest(value=value):
+                self.assertEqual(self.outputs(BASELINE_JOB=value,FLASH_LABEL='flash'),'required=true\napp_changed=true\nflash=false\n')
+                os.remove(os.path.join(self.dir,'.git','out'))
 
     def test_invalid_json_runs_everything(self):
         self.assertEqual(self.outputs(NON_APP_PATHS=r'["README\.md"]'),'required=true\napp_changed=true\nflash=false\n')
