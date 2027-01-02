@@ -94,3 +94,11 @@ jobs:
       extensions: intl
       node-version: "26.13.1"
       working-directory: tests/fixtures/php-app
+
+  go-race:
+    name: Go Race Regression
+    uses: ./.github/workflows/ci-go.yaml
+    with:
+      go-version: "1.27.5"
+      working-directory: tests/fixtures/go-service
+      race: true
