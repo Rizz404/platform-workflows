@@ -5,13 +5,14 @@ Cara memasang Platform Workflows pada repository aplikasi. Daftar input, secret,
 Untuk agent: selesaikan dulu [Implementing CI/CD From This Repository](../README.md#implementing-cicd-from-this-repository). Jangan mengubah apa pun sebelum pemilik menyetujui rencana.
 
 - [Memilih jalur](#memilih-jalur)
-- [Setup caller](#setup-caller)
+- [Setup caller](#setup-caller) ([urutan job standar](#urutan-job-standar))
 - [Konfigurasi repository](#konfigurasi-repository)
 - [Delivery policy dan flash release](#delivery-policy-dan-flash-release)
 - [Jalur A: server Docker Compose](#jalur-a-server-siap) (A1–A11)
 - [Operasi setelah onboarding](#operasi-setelah-onboarding)
 - [Jalur B: PaaS](#jalur-b-paas)
-- [CI tanpa deployment](#ci-tanpa-deployment)
+- [CI tanpa deployment](#ci-tanpa-deployment) ([tanpa container](#tanpa-container))
+- [Repository private tanpa attestation](#repository-private-tanpa-attestation)
 - [Penyesuaian stack dan package manager](#penyesuaian-stack-dan-package-manager)
 - [Pemecahan masalah](#pemecahan-masalah)
 
@@ -23,6 +24,8 @@ Untuk agent: selesaikan dulu [Implementing CI/CD From This Repository](../README
 | Server baru, atau belum ada shared runtime | [Setup server](DEPLOYMENT.md), lalu Jalur A |
 | PaaS seperti Vercel | [Jalur B](#jalur-b-paas) |
 | CI tanpa deployment | [CI tanpa deployment](#ci-tanpa-deployment) |
+| Aplikasi .NET atau Flutter | [.NET](#net), [Flutter](#flutter) |
+| Repository private tanpa artifact attestation | [Repository private](#repository-private-tanpa-attestation) |
 | Stack selain Go + React + SQLite, atau package manager selain npm | Juga [Penyesuaian stack](#penyesuaian-stack-dan-package-manager) |
 
 Jalur server menempatkan staging dan production satu aplikasi di host yang sama. Yang didukung: Go, Node.js, Java (Maven), dan PHP (Composer), dengan SQLite, PostgreSQL (Flyway atau goose), atau tanpa database. Selain itu perlu pekerjaan di platform dulu; mulai dari `ci-only`. Jalur server juga butuh akses ke repository private `platform-infra`.
@@ -52,6 +55,21 @@ jobs:
     secrets:
       registry-token: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.DOCKERHUB_TOKEN || '' }}
 ```
+
+### Urutan job standar
+
+Contoh caller CI memakai file `.github/workflows/ci.yaml` bernama `Continuous Integration` dengan urutan berikut:
+
+| Job ID | Nama job | Memanggil |
+|---|---|---|
+| `plan` | `PR validation plan` | `pr-plan.yaml` |
+| satu per bagian, mis. `backend` | `Backend`, `Frontend`, `App` | `ci-<language>.yaml` |
+| `source-security` | `Source Security` | `source-security.yaml` |
+| `container` | `Container` | `container-release.yaml` atau `container-build.yaml` |
+| `test` | `Build and Test` | `ci-gate.yaml` |
+| `delivery` | `Delivery` | `delivery.yaml` |
+
+Hapus job yang tidak diperlukan. Flash release menambah job yang memanggil `image-scan.yaml`.
 
 ### Versi platform
 
@@ -436,7 +454,7 @@ SOURCE_SHA=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["so
 gh attestation verify "oci://$IMAGE" --repo __GITHUB_OWNER__/__GITHUB_REPO__ --signer-workflow Rizz404/platform-workflows/.github/workflows/container-release.yaml --signer-digest __PLATFORM_SHA__ --source-ref refs/heads/main --source-digest "$SOURCE_SHA" --deny-self-hosted-runners
 ```
 
-Periksa metadata repository, exact main SHA, run ID/attempt, signer dan digest dari run sukses. Gunakan exact verified digest untuk bootstrap, bukan `latest`. Ini pekerjaan awal operator, bukan input manual setiap deploy berikutnya. Jika registry private, auth pull/read dengan credential minimal. Jika artifact attestations tidak tersedia, jangan mengaktifkan verified CD ini; gunakan build-only/CI-only sampai prasyarat terpenuhi.
+Periksa metadata repository, exact main SHA, run ID/attempt, signer dan digest dari run sukses. Gunakan exact verified digest untuk bootstrap, bukan `latest`. Ini pekerjaan awal operator, bukan input manual setiap deploy berikutnya. Jika registry private, auth pull/read dengan credential minimal. Jika artifact attestations tidak tersedia, jangan mengaktifkan verified CD ini; gunakan build-only/CI-only sampai prasyarat terpenuhi, atau untuk repository private baca [jalur tanpa attestation](#repository-private-tanpa-attestation).
 
 ### A5 Registrasi infrastructure
 
@@ -987,11 +1005,27 @@ Verifikasi public URL, deployment ID dan recovery path. Timeout perlu status rec
 
 ## CI tanpa deployment
 
-Gunakan [A3](#a3-implementasi-ci) untuk OCI release dengan policy `ci-only` dan `records: false`; berhenti setelah [A4](#a4-pr-pertama-dan-image-release) lulus (bootstrap operator tidak diperlukan). Jika tidak membutuhkan OCI, gunakan [B1](#b1-ci-tanpa-container) tanpa deployment provider. Library, CLI, mobile app dan static artifact tidak harus menggunakan Docker. Untuk container build-only tanpa publication/attestation, gunakan kontrak [container-build.yaml](../.github/workflows/container-build.yaml) yang sesuai; jangan berpura-pura memiliki release metadata. Reference CI-only: [platform-serverless-lab](https://github.com/Rizz404/platform-serverless-lab) (akses sesuai repository).
+Gunakan [A3](#a3-implementasi-ci) untuk OCI release dengan policy `ci-only` dan `records: false`; berhenti setelah [A4](#a4-pr-pertama-dan-image-release) lulus (bootstrap operator tidak diperlukan). Jika tidak membutuhkan OCI, salin contoh [tanpa container](#tanpa-container), atau gunakan [B1](#b1-ci-tanpa-container). Library, CLI, mobile app dan static artifact tidak harus menggunakan Docker. Untuk container build-only tanpa publication/attestation, gunakan kontrak [container-build.yaml](../.github/workflows/container-build.yaml) yang sesuai; jangan berpura-pura memiliki release metadata. Reference CI-only: [platform-serverless-lab](https://github.com/Rizz404/platform-serverless-lab) (akses sesuai repository).
 
-Self-hosted runner hanya untuk repository private; jangan pakai pada repository public karena pull request bisa menjalankan kode apa pun di mesin tersebut. Saat ini hanya [source-security.yaml](../.github/workflows/source-security.yaml) yang menerima input `runner` (default `ubuntu-24.04`); job lokal memakai `runs-on` sendiri.
+Self-hosted runner hanya untuk repository private; jangan pakai pada repository public karena pull request bisa menjalankan kode apa pun di mesin tersebut. Hanya [pr-plan.yaml](../.github/workflows/pr-plan.yaml), [source-security.yaml](../.github/workflows/source-security.yaml), dan [ci-gate.yaml](../.github/workflows/ci-gate.yaml) yang menerima input `runner` (default `ubuntu-24.04`); workflow `ci-*` berjalan di runner GitHub dan job lokal memakai `runs-on` sendiri.
 
 Expected protected PR/main validation, artifact bila perlu, tidak ada deploy credential atau accidental production trigger. Tidak perlu infra, SSH, records, DB adapter. Tambahkan deployment path kemudian jika dibutuhkan.
+
+### Tanpa container
+
+[ci-only.yaml](../examples/phase16/ci-only.yaml) memakai [urutan job standar](#urutan-job-standar) tanpa `container` dan `delivery`. Job `test` mengirim `container-required: none` tanpa `container-result`. Contoh tersebut masih `force-full: true`; untuk melewati perubahan non-app, set `force-full: false`, isi `non-app-paths`, dan pertahankan `baseline-job: Build and Test / Required validation`.
+
+## Repository private tanpa attestation
+
+[container-release-private.yaml](../.github/workflows/container-release-private.yaml) merilis image ke `ghcr.io` dengan bukti GitHub run. Buktinya lebih lemah daripada signed attestation (lihat [Rilis dan verifikasi](ARCHITECTURE.md#rilis-dan-verifikasi)). Belum ada contoh caller dan jalur ini belum diuji end-to-end, termasuk sisi host.
+
+1. Job pemanggil memberi `contents: read` dan `packages: write`, mengisi `application` dan `image-name: ghcr.io/<owner>/<image>`, dengan `publish` hanya pada push ke `main`. Beberapa aplikasi dalam satu repository memakai satu job per aplikasi.
+2. Ke `delivery.yaml`, kirim `release-evidence: github-run`, `application`, `image-repository`, `required-jobs` (JSON array yang memuat dua job rilis aplikasi itu, lihat [API](API.md#container-release-privateyaml)), dan `metadata`. `flash` tidak didukung.
+3. Buat environment `<application>-staging` dan `<application>-production` berisi secret dan variable deployment. `CD_RELEASE_WORKFLOW_ID` tetap dipakai; `deployment-records` tetap satu environment.
+4. Pada workflow manual (promote, rollback, sync record), teruskan input yang sama; contoh di `examples/phase16/` belum memuatnya.
+5. Host harus bisa pull image private dari `ghcr.io` dan menerima metadata schema version 2. Keduanya diatur di `platform-infra`.
+
+Pin `container-release-private.yaml` dan workflow deployment ke commit SHA yang sama, karena verifier mencocokkannya. `image-scan.yaml` tidak bisa dipakai untuk image private; scan dilakukan sebelum publish.
 
 ## Penyesuaian stack dan package manager
 
@@ -1010,6 +1044,23 @@ Aplikasi wajib mendefinisikan script `lint` (bila `run-lint: true`), `test` (bil
 
 Dockerfile [A2](#a22-dockerfile-dan-konfigurasi-build) memakai `npm ci`. Bila onboarding server memakai package manager lain, ganti juga install/build di stage frontend Dockerfile dengan command frozen yang sama.
 
+### .NET
+
+[ci-dotnet.yaml](../.github/workflows/ci-dotnet.yaml), contoh [dotnet-ci.yaml](../examples/phase16/dotnet-ci.yaml). Input ada di [API](API.md#ci-dotnetyaml). Sebelum dipakai:
+
+- Setiap project di solution wajib punya `packages.lock.json`: set `RestorePackagesWithLockFile` ke `true` di `Directory.Build.props`, jalankan `dotnet restore`, lalu commit. Isi `dotnet-version` dengan versi SDK yang menghasilkan lockfile.
+- Jalankan `dotnet format` dan commit hasilnya.
+- Solution tanpa project test: `run-tests: false`.
+- Test yang butuh SQL Server: isi `sql-server-env` dengan nama variabel yang dibaca test. Nilainya connection string SQL authentication tanpa `Database`.
+
+Jalur server di panduan ini tidak punya adapter SQL Server, jadi aplikasi yang memakai SQL Server di production berhenti di CI.
+
+### Flutter
+
+CI: [ci-flutter.yaml](../.github/workflows/ci-flutter.yaml), contoh [flutter-ci.yaml](../examples/phase16/flutter-ci.yaml). Commit `pubspec.lock`, pakai `flutter-version` yang menghasilkannya, dan format semua file `.dart`. Nilai `test-env` harus sintetis.
+
+Rilis Android: [release-flutter.yaml](../.github/workflows/release-flutter.yaml), contoh [flutter-release.yaml](../examples/phase16/flutter-release.yaml). Syarat tag, signing, dan secret ada di [API](API.md#release-flutteryaml). Hasilnya draft release yang dipublikasikan manual setelah APK diperiksa. Rilis iOS tidak didukung.
+
 ### Penyesuaian stack
 
 Gunakan satu caller utama [A3](#a3-implementasi-ci) dan sesuaikan language jobs, `needs`, condition, aggregate results, exact required-job names, image build/health dan database contract. Jangan mengharuskan semua stack punya 12 atau 16 file. Template bukan pengganti test contract aplikasi.
@@ -1019,6 +1070,8 @@ Gunakan satu caller utama [A3](#a3-implementasi-ci) dan sesuaikan language jobs,
 | Go saja | [ci-go.yaml](../.github/workflows/ci-go.yaml) | Hapus frontend job dan seluruh referensinya, sesuaikan Dockerfile |
 | Node saja | [ci-node.yaml](../.github/workflows/ci-node.yaml) | `package-manager` dan versinya (lihat [Package manager Node.js](#package-manager-nodejs)), working dir, tests, build |
 | Java | [ci-java.yaml](../.github/workflows/ci-java.yaml) | Java/Maven version dan Maven-aware source scan |
+| .NET | [ci-dotnet.yaml](../.github/workflows/ci-dotnet.yaml) | Lihat [.NET](#net) |
+| Flutter | [ci-flutter.yaml](../.github/workflows/ci-flutter.yaml) | Lihat [Flutter](#flutter) |
 | PHP/Laravel | [ci-php.yaml](../.github/workflows/ci-php.yaml), contoh [php-ci.yaml](../examples/phase16/php-ci.yaml) | `composer.lock` wajib; script Composer `lint` dan `test` (atau matikan lewat `run-lint`/`run-tests`); `node-version` bila test butuh manifest Vite; `composer audit` juga gagal pada package yang sudah abandoned; health `/up`. Jalur server hanya SQLite atau tanpa database: migration Laravel di PostgreSQL belum didukung executor |
 | DB/cache external | [compose.ci-smoke.yaml](https://github.com/Rizz404/portfolio-api/blob/a6335d031448707fcf7a2eec6778206cdb35eee2/compose.ci-smoke.yaml) | Disposable CI DB/cache, dummy credentials, `APP_IMAGE`, `pull_policy: never`, health dependency; gunakan reusable input smoke-compose-file sesuai kontrak |
 | PostgreSQL/Flyway | [Portfolio deployment files](https://github.com/Rizz404/portfolio-api/tree/a6335d031448707fcf7a2eec6778206cdb35eee2) | `database: postgresql-flyway`, `database_service`, `dependency_services`, isolated DB, backup/schema gate; Flyway fingerprint bukan structural diff |

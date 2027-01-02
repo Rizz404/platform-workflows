@@ -2,6 +2,20 @@
 
 Versi mengikuti tag Git. Caller memakai commit SHA dari tag, lihat [GUIDE.md](docs/GUIDE.md#versi-platform).
 
+## v0.15.0 - 2027-01-02
+### Ditambahkan
+- `ci-dotnet.yaml` (restore terkunci, format, build, test dengan SQL Server opsional, audit NuGet) dan `ci-flutter.yaml`.
+- `release-flutter.yaml` untuk APK Android bertanda tangan sebagai draft GitHub release.
+- `container-release-private.yaml`: rilis repository private ke `ghcr.io` dengan bukti GitHub run, tanpa attestation.
+- Input `application`, `image-repository`, `required-jobs`, dan `release-evidence` pada delivery, deployment, dan record agar satu repository private bisa merilis beberapa aplikasi; `application` pada `rollback.yaml`.
+- Input `application`, `build-args`, dan `smoke-without-shell` pada `container-build.yaml`.
+- Input `race` pada `ci-go.yaml`, `runner` pada `pr-plan.yaml` dan `ci-gate.yaml`, `container-required: none` pada gate, dan beberapa `baseline-job` sekaligus.
+- Contoh caller `ci-only.yaml`, `dotnet-ci.yaml`, `flutter-ci.yaml`, dan `flutter-release.yaml`.
+
+### Diubah
+- `image-scan.yaml` menolak image `ghcr.io` dari repository private.
+- File solution dan konfigurasi NuGet/.NET tambahan dianggap dependency manifest, sehingga memaksa validasi penuh.
+
 ## v0.14.1 - 2026-12-29
 ### Diperbaiki
 - `image-scan.yaml` menghormati `.trivyignore` milik caller.

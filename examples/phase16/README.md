@@ -7,11 +7,17 @@ Titik masuk CI/CD untuk aplikasi yang memakai platform ini. Salin ke `.github/wo
 | [go-node-ci.yaml](go-node-ci.yaml) | CI Go dan Node.js |
 | [java-ci.yaml](java-ci.yaml) | CI Java (Maven) |
 | [php-ci.yaml](php-ci.yaml) | CI PHP (Composer) dan Node.js |
+| [dotnet-ci.yaml](dotnet-ci.yaml) | CI .NET |
+| [ci-only.yaml](ci-only.yaml) | CI tanpa container dan delivery |
+| [flutter-ci.yaml](flutter-ci.yaml) | CI Flutter |
+| [flutter-release.yaml](flutter-release.yaml) | Rilis APK Android |
 | [deploy-production.yaml](deploy-production.yaml) | Promosi production manual |
 | [rollback-production.yaml](rollback-production.yaml) | Rollback production |
 | [sync-deployment-record.yaml](sync-deployment-record.yaml) | Rekonsiliasi deployment record |
 
 ## Prasyarat aplikasi
+
+Bagian di bawah berlaku untuk aplikasi dengan container. Untuk tanpa container, Flutter, dan repository private, lihat [panduan pemakaian](../../docs/GUIDE.md).
 
 - Instalasi dependency reproducible dengan lockfile.
 - Test otomatis dan validasi sesuai bahasa.
@@ -29,7 +35,7 @@ Titik masuk CI/CD untuk aplikasi yang memakai platform ini. Salin ke `.github/wo
 6. Buka pull request, pastikan semua job wajib lulus, lalu daftarkan required check.
 7. Merge dan verifikasi image serta provenance yang di-publish.
 
-Repository tanpa entitlement artifact attestation tetap memakai `container-build.yaml` untuk CI saja.
+Repository tanpa entitlement artifact attestation memakai `container-build.yaml` untuk CI saja; repository private bisa memakai [jalur tanpa attestation](../../docs/GUIDE.md#repository-private-tanpa-attestation).
 
 ## Onboarding deployment
 

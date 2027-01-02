@@ -6,9 +6,11 @@ Repository aplikasi memanggilnya lewat `workflow_call` dan tetap bertanggung jaw
 
 ## Fitur utama
 
-- CI untuk Go, Node.js (npm, Bun, pnpm, Yarn 4), Java (Maven), dan PHP (Composer).
+- CI untuk Go, Node.js (npm, Bun, pnpm, Yarn 4), Java (Maven), PHP (Composer), .NET, dan Flutter, dengan atau tanpa container.
+- Rilis APK Android bertanda tangan sebagai draft GitHub release.
 - Trivy secret scan dan dependency scan.
 - Build image, scan, SBOM, smoke test (standalone atau Compose), publish ke Docker Hub, dan attestation.
+- Rilis repository private ke `ghcr.io` tanpa attestation, dengan bukti GitHub run yang lebih lemah.
 - Satu required check yang fail-closed, serta opsi melewati test dan delivery untuk perubahan non-app.
 - Delivery `ci-only`, `manual`, atau `automatic` ke staging dan production lewat SSH terbatas, dengan rollback.
 - Deployment record lewat pull request terproteksi di repository infrastruktur.
@@ -21,6 +23,7 @@ Repository aplikasi memanggilnya lewat `workflow_call` dan tetap bertanggung jaw
 | Pipeline | GitHub Actions (`workflow_call`) |
 | Script | Python 3 (standard library), Bash |
 | Container dan security | Docker Buildx, Trivy, `actions/attest` |
+| Registry | Docker Hub; `ghcr.io` untuk repository private |
 | Deployment | SSH forced command ke runtime Docker Compose dari `platform-infra` |
 
 ## Cara kerja
@@ -28,9 +31,9 @@ Repository aplikasi memanggilnya lewat `workflow_call` dan tetap bertanggung jaw
 ```mermaid
 flowchart LR
     A[ci.yaml aplikasi] --> P[pr-plan]
-    P --> L[ci-go / node / java / php]
+    P --> L[ci-go / node / java / php / dotnet / flutter]
     P --> S[source-security]
-    L --> C[container-release]
+    L --> C[container-release / -private]
     S --> C
     C --> G[ci-gate]
     G --> D[delivery]
@@ -38,7 +41,7 @@ flowchart LR
     E --> R[deployment-record]
 ```
 
-Detailnya ada di [Arsitektur](docs/ARCHITECTURE.md).
+Rilis APK Android memakai jalur sendiri (`release-flutter`). Detailnya ada di [Arsitektur](docs/ARCHITECTURE.md).
 
 ## Implementing CI/CD From This Repository
 
@@ -61,7 +64,7 @@ Bila dokumen berbeda dengan workflow atau contoh di repository ini, workflow dan
 
 - Repository aplikasi di GitHub dengan branch `main`, test, dan lockfile.
 - Untuk container: Dockerfile, user non-root, dan health endpoint.
-- Untuk publish: akun Docker Hub.
+- Untuk publish: akun Docker Hub, atau `ghcr.io` untuk repository private.
 - Untuk delivery: host yang sudah disiapkan lewat [setup server](docs/DEPLOYMENT.md) dan akses `platform-infra`.
 
 ### Instalasi
@@ -77,6 +80,7 @@ Buka pull request untuk menjalankan CI. Delivery hanya berjalan pada push ke `ma
 ```sh
 python3 -m unittest discover -s scripts/release -p 'test_*.py' -v
 python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
+python3 -m unittest discover -s scripts/mobile -p 'test_*.py' -v
 ```
 
 actionlint dan regression workflow ada di [Pengujian](docs/TESTING.md).
@@ -99,6 +103,6 @@ actionlint dan regression workflow ada di [Pengujian](docs/TESTING.md).
 
 ## Status
 
-Aktif, versi `0.x` (rilis terakhir di changelog: v0.14.1). Batasan penting: image hanya `linux/amd64`, publish dan attestation hanya ke Docker Hub, dan jalur server butuh repository private [platform-infra](https://github.com/Rizz404/platform-infra).
+Aktif, versi `0.x` (rilis terakhir di changelog: v0.15.0). Batasan penting: image hanya `linux/amd64`, attestation hanya untuk image Docker Hub (rilis `ghcr.io` tidak bertanda tangan), dan jalur server butuh repository private [platform-infra](https://github.com/Rizz404/platform-infra).
 
 Repository terkait: [lrc-translate](https://github.com/Rizz404/lrc-translate), [portfolio-api](https://github.com/Rizz404/portfolio-api), [inventory-api](https://github.com/Rizz404/inventory-api), [inventory-web](https://github.com/Rizz404/inventory-web), [platform-serverless-lab](https://github.com/Rizz404/platform-serverless-lab), dan [centralized-monitoring-deployment](https://github.com/Rizz404/centralized-monitoring-deployment).

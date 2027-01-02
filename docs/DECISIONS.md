@@ -30,9 +30,11 @@ Alasan yang tidak tercatat di repository ditulis belakangan berdasarkan desain, 
 
 **Alasan:** ditulis belakangan dari desain: kredensial deployment tidak boleh terpapar kode dari repository aplikasi.
 
-**Konsekuensi:** rilis bisa ditelusuri; tanpa artifact attestation jalur CD tidak bisa dipakai.
+**Konsekuensi:** rilis bisa ditelusuri; repository public wajib memakai artifact attestation.
 
-**Bukti:** `b199081`, `ef9f028`, `9aa62bd`; `scripts/release/verify.py`.
+**Pembaruan 2027-01-02:** repository private tanpa attestation bisa memakai `release-evidence: github-run`, yang lebih lemah karena tidak bertanda tangan. Workflow-nya dipisah dari `container-release.yaml` karena, menurut komentar di file, `packages: write` di sana akan membuat caller lama gagal start.
+
+**Bukti:** `b199081`, `ef9f028`, `9aa62bd`, `3064622`; `scripts/release/verify.py`, `container-release-private.yaml`.
 
 ## D03. Deployment lewat SSH request terbatas yang tidak diulang setelah terhubung
 - Tanggal: 2026-12-24

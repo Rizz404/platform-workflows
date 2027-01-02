@@ -6,7 +6,7 @@ Reusable GitHub Actions workflows yang memberi beberapa repository aplikasi satu
 
 ## Latar belakang
 
-Aplikasi dengan stack berbeda (Go, Node.js, Java, PHP) butuh pemeriksaan dan cara rilis yang konsisten. Menyalin workflow ke setiap repository membuat perbaikan harus diulang di banyak tempat.
+Aplikasi dengan stack berbeda (Go, Node.js, Java, PHP, .NET, Flutter) butuh pemeriksaan dan cara rilis yang konsisten. Menyalin workflow ke setiap repository membuat perbaikan harus diulang di banyak tempat.
 
 ## Peranku
 
@@ -56,8 +56,8 @@ Solo developer: desain workflow, script Python dan Bash, test, regression fixtur
 
 ## Hasil
 
-Rilis bertag dari v0.1.0 sampai v0.14.1 (lihat [changelog](../CHANGELOG.md)), dengan unit test dan regression workflow di repository ini.
+Rilis bertag dari v0.1.0 sampai v0.15.0 (lihat [changelog](../CHANGELOG.md)), dengan unit test dan regression workflow di repository ini.
 
 ## Langkah berikutnya
 
-Dukungan ekosistem lain (Python, Flutter/Dart, Java Gradle, .NET) saat ada repository yang membutuhkan.
+Dukungan ekosistem lain (Python, Java Gradle) saat ada repository yang membutuhkan.
