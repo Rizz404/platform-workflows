@@ -79,7 +79,7 @@ def main():
     require(all(re.fullmatch(r'[A-Za-z0-9_.-]+',v) and v not in ('.','..') for v in (owner,infra_name)),'invalid infrastructure repository')
     require(re.fullmatch(r'[A-Za-z0-9-]+\[bot\]',bot),'invalid bot identity')
     require(target in ('staging','production') and evidence['application']==app and evidence['status']=='verified' and evidence['schema_version']==1,'bad evidence')
-    r=validate(evidence['release'],repo,image_repo)
+    r=validate(evidence['release'],repo,image_repo,app,os.environ.get('RELEASE_EVIDENCE','attestation'))
     seq=evidence['sequence']; require(type(seq) is int and seq>0,'invalid sequence')
     infra=owner+'/'+infra_name; branch=f'bot/deploy-{app}-{target}'
     path=f'deployments/{app}/{target}.yaml'

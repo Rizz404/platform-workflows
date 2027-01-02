@@ -4,6 +4,7 @@ import subprocess
 import unittest
 from unittest.mock import Mock, patch
 
+import record
 from record import wait_for_record_merge
 
 
@@ -116,6 +117,28 @@ class RecordMergeTests(unittest.TestCase):
         )
 
         self.git.assert_not_called()
+
+
+class RecordEvidenceTests(unittest.TestCase):
+    release = dict(schema_version=2, application='core', repository='o/r', source_sha='a'*40, source_ref='refs/heads/main',
+                   image='ghcr.io/o/core@sha256:'+'b'*64, run_id='1', run_attempt='1', provenance={'type': 'github-run'})
+
+    def main(self, **env):
+        evidence = dict(schema_version=1, status='verified', application='core', environment='staging', release=self.release, sequence=1)
+        base = dict(EVIDENCE=json.dumps(evidence), SOURCE_REPO='o/r', CD_APPLICATION='core', CD_IMAGE_REPOSITORY='ghcr.io/o/core',
+                    CD_INFRA_OWNER='o', CD_INFRA_REPOSITORY='infra', CD_BOT_LOGIN='b[bot]', RELEASE_EVIDENCE='github-run')
+        with patch.dict('os.environ', base | env), patch('record.run', side_effect=ConnectionError) as self.run_command:
+            record.main()
+
+    def test_matching_evidence_reaches_the_infrastructure_repository(self):
+        with self.assertRaises(ConnectionError):
+            self.main()
+
+    def test_other_application_or_kind_is_refused_first(self):
+        for env in ({'CD_APPLICATION': 'scout'}, {'CD_IMAGE_REPOSITORY': 'ghcr.io/o/scout'}, {'RELEASE_EVIDENCE': 'attestation'}, {'SOURCE_REPO': 'o/other'}):
+            with self.subTest(env=env), self.assertRaises((RuntimeError, ValueError)):
+                self.main(**env)
+            self.run_command.assert_not_called()
 
 
 if __name__ == '__main__':
