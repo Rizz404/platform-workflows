@@ -13,7 +13,7 @@ on:
         type: string
         default: '[]'
       baseline-job:
-        description: Job that must have succeeded in an earlier push run on main to compare against it
+        description: Job, or JSON array of jobs, that must all have succeeded in one earlier push run on main to compare against it
         type: string
         default: Delivery / production / Deploy or recover
       flash-label:
