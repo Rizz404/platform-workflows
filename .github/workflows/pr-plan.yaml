@@ -20,6 +20,10 @@ on:
         description: Pull request label that requests a flash release on main; empty disables it
         type: string
         default: ''
+      runner:
+        description: Runner label; use a self-hosted label only in private repositories
+        type: string
+        default: ubuntu-24.04
     outputs:
       container-required:
         value: ${{ jobs.plan.outputs.container-required }}
@@ -30,7 +34,7 @@ on:
 jobs:
   plan:
     name: Classify changes
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 5
     # No permissions block: requesting actions: read here would stop callers that grant only contents: read
     # from starting. The caller sets them; without actions: read, main keeps running everything.
