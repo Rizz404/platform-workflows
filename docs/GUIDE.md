@@ -1,10 +1,126 @@
-# Onboarding: server Docker Compose
+# Panduan pemakaian
 
-Untuk agent: selesaikan dulu [Implementing CI/CD From This Repository](../../README.md#implementing-cicd-from-this-repository). Jangan mengubah apa pun sebelum pemilik menyetujui rencana.
+Cara memasang Platform Workflows pada repository aplikasi. Daftar input, secret, output, dan permission setiap workflow ada di [API.md](API.md).
 
-Untuk aplikasi pada host yang shared runtime-nya sudah siap. Jika host belum siap, mulai dari [Server Setup Guide](../server-setup.md). Contoh memakai pola Go + React + SQLite; untuk stack lain, lihat [Penyesuaian stack](stack.md). Template aplikasi baru ini belum pernah dijalankan end-to-end, jadi verifikasi setiap langkah.
+Untuk agent: selesaikan dulu [Implementing CI/CD From This Repository](../README.md#implementing-cicd-from-this-repository). Jangan mengubah apa pun sebelum pemilik menyetujui rencana.
 
-## Aturan membaca template
+- [Memilih jalur](#memilih-jalur)
+- [Setup caller](#setup-caller)
+- [Konfigurasi repository](#konfigurasi-repository)
+- [Delivery policy dan flash release](#delivery-policy-dan-flash-release)
+- [Jalur A: server Docker Compose](#jalur-a-server-siap) (A1–A11)
+- [Operasi setelah onboarding](#operasi-setelah-onboarding)
+- [Jalur B: PaaS](#jalur-b-paas)
+- [CI tanpa deployment](#ci-tanpa-deployment)
+- [Penyesuaian stack dan package manager](#penyesuaian-stack-dan-package-manager)
+- [Pemecahan masalah](#pemecahan-masalah)
+
+## Memilih jalur
+
+| Situasi | Baca |
+|---|---|
+| Server Docker Compose yang shared runtime-nya sudah terpasang | [Jalur A](#jalur-a-server-siap) |
+| Server baru, atau belum ada shared runtime | [Setup server](DEPLOYMENT.md), lalu Jalur A |
+| PaaS seperti Vercel | [Jalur B](#jalur-b-paas) |
+| CI tanpa deployment | [CI tanpa deployment](#ci-tanpa-deployment) |
+| Stack selain Go + React + SQLite, atau package manager selain npm | Juga [Penyesuaian stack](#penyesuaian-stack-dan-package-manager) |
+
+Jalur server menempatkan staging dan production satu aplikasi di host yang sama. Yang didukung: Go, Node.js, Java (Maven), dan PHP (Composer), dengan SQLite, PostgreSQL (Flyway atau goose), atau tanpa database. Selain itu perlu pekerjaan di platform dulu; mulai dari `ci-only`. Jalur server juga butuh akses ke repository private `platform-infra`.
+
+## Setup caller
+
+Salin template dari [`examples/phase16/`](../examples/phase16/README.md) ke `.github/workflows/` repository aplikasi, ganti `__PLATFORM_SHA__` di setiap baris `uses:`, lalu sesuaikan image name, versi bahasa, working directory, port, dan health path. Mulai dengan `policy: ci-only`, `records: false`, dan `force-full: true`.
+
+Contoh minimal service Go (container di-publish hanya pada push ke `main`):
+
+```yaml
+jobs:
+  backend:
+    uses: Rizz404/platform-workflows/.github/workflows/ci-go.yaml@__PLATFORM_SHA__
+    with:
+      go-version: "1.27.5"
+
+  container:
+    needs: backend
+    uses: Rizz404/platform-workflows/.github/workflows/container-build.yaml@__PLATFORM_SHA__
+    with:
+      image-name: docker.io/<namespace>/<image>
+      container-port: 8080
+      health-path: /api/health
+      publish: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      registry-username: ${{ vars.DOCKERHUB_USERNAME }}
+    secrets:
+      registry-token: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.DOCKERHUB_TOKEN || '' }}
+```
+
+### Versi platform
+
+Rilis diberi tag `vMAJOR.MINOR.PATCH`. Caller memakai commit SHA dari tag yang sudah direview, bukan nama tag atau `main`. Cari rilis stabil terbaru, jangan menyalin versi dari dokumentasi atau repository lain:
+
+```sh
+gh api repos/Rizz404/platform-workflows/tags --jq '[.[] | select(.name | contains("-") | not)][0] | .name + " " + .commit.sha'
+```
+
+## Konfigurasi repository
+
+### Variable dan secret repository
+
+| Nama | Jenis | Dipakai untuk |
+|---|---|---|
+| `DOCKERHUB_USERNAME` | Variable | Publish image |
+| `DOCKERHUB_TOKEN` | Secret | Publish image (teruskan hanya pada push ke `main`) |
+| `CD_APPLICATION` | Variable | Slug aplikasi yang terdaftar di host |
+| `CD_IMAGE_REPOSITORY` | Variable | Image repository yang diharapkan |
+| `CD_REQUIRED_JOBS` | Variable | JSON array nama job yang wajib sukses pada run rilis |
+| `CD_RELEASE_WORKFLOW_ID` | Variable | ID numerik workflow CI milik caller |
+| `CD_HOST`, `CD_PORT` | Variable | Host deployment dan port SSH |
+
+### GitHub environments
+
+| Environment | Secret | Variable |
+|---|---|---|
+| `staging`, `production` | `CD_SSH_KEY` (private key tanpa passphrase), `CD_KNOWN_HOSTS` | Override variable di atas bila perlu; opsional `CD_TS_CLIENT_ID`, `CD_TS_AUDIENCE`, `CD_TS_HOST` |
+| `deployment-records` | `CD_APP_PRIVATE_KEY` | `CD_APP_CLIENT_ID`, `CD_INFRA_OWNER`, `CD_INFRA_REPOSITORY`, `CD_BOT_LOGIN` |
+
+`deploy.yaml` memeriksa format SSH key dan memastikan `CD_KNOWN_HOSTS` memuat host tujuan sebelum terhubung. Host key checking selalu strict.
+
+Bila `CD_TS_CLIENT_ID` diisi, runner bergabung ke tailnet sebagai `tag:ci` lewat Tailscale workload identity federation (OIDC, tanpa secret tersimpan) dan terhubung ke `CD_TS_HOST`. Host key tetap diverifikasi terhadap entri `CD_HOST`. Bila join gagal atau `CD_TS_HOST` tidak terjangkau, job memakai `CD_HOST` dengan warning. Jalur dipilih sebelum request dikirim. Kosongkan `CD_TS_CLIENT_ID` untuk selalu memakai alamat publik.
+
+### Syarat caller
+
+- File workflow CI harus `.github/workflows/ci.yaml`.
+- Berikan permission sesuai [API.md](API.md); template di `examples/phase16/` sudah memuatnya.
+- Pakai satu concurrency group (misalnya `platform-cd`) untuk CI, deployment, rollback, dan record agar operasi lifecycle berurutan.
+- Pin semua pemanggilan reusable workflow ke satu commit SHA yang sama.
+
+## Delivery policy dan flash release
+
+| `policy` | Staging | Production |
+|---|---|---|
+| `ci-only` | Mati | Mati |
+| `manual` | Otomatis saat push ke `main` | Promosi manual |
+| `automatic` | Otomatis saat push ke `main` | Otomatis setelah staging sukses |
+
+Dengan `records: true`, bukti staging dan production yang terverifikasi ditulis ke repository infrastruktur lewat `deployment-record.yaml`. Staging dan production selalu memakai image digest yang sama; promosi memakai rilis yang sedang aktif di staging.
+
+### Flash release
+
+Flash release menukar pemeriksaan dengan waktu: image scan, smoke test, dan staging dilewati, lalu rilis langsung ke production. Test, source scan, secret scan repository, provenance, serta backup dan health check di host tetap berjalan. Backup, health check, dan pengembalian image lama dikerjakan runtime di `platform-infra`. Production bisa down sampai pengembalian selesai.
+
+Fitur ini mati secara default. Untuk repository dengan `policy: automatic`:
+
+1. Set `direct_enabled: true` di konfigurasi production pada host (`platform-infra`).
+2. Isi `flash-label: flash` pada `pr-plan.yaml` dan beri job-nya `pull-requests: read`.
+3. Kirim `flash: ${{ needs.plan.outputs.flash == 'true' }}` ke `container-release.yaml` dan `delivery.yaml`.
+4. Tambahkan job yang memanggil `image-scan.yaml` dengan digest hasil publish saat `flash` bernilai `true`. Image harus bisa dibaca publik.
+
+Merge ke `main` menjadi flash release hanya bila pull request-nya berlabel tersebut. Jalur normal dipakai bila perubahan menyentuh file migration, schema, atau SQL; bila ada perubahan aplikasi sebelumnya yang belum sampai production; saat re-run; dengan `force-full: true`; atau bila ada yang tidak bisa dipastikan. Staging tetap di rilis lamanya sampai rilis normal berikutnya.
+
+## Jalur A Server siap
+
+Untuk aplikasi pada host yang shared runtime-nya sudah siap. Jika host belum siap, mulai dari [panduan setup server](DEPLOYMENT.md). Contoh memakai pola Go + React + SQLite; untuk stack lain, lihat [Penyesuaian stack](#penyesuaian-stack-dan-package-manager). Template aplikasi baru ini belum pernah dijalankan end-to-end, jadi verifikasi setiap langkah.
+
+### Aturan membaca template
 
 - **PLACEHOLDER**: semua token `__NAMA_NILAI__` harus diganti dengan nilai aktual sebelum command dijalankan atau file disimpan. Token yang sama harus memiliki arti yang sama pada semua file. Nilai yang berasal dari langkah sebelumnya (digest, workflow ID, public key) tidak boleh ditebak.
 - **WAJIB / KONTRAK**: pertahankan sintaks, input/output reusable workflow, nama variable/secret platform, gate, path internal executor, dan nama environment `staging`, `production`, `deployment-records` selama menggunakan interface ini. `__PLATFORM_SHA__` adalah commit SHA rilis platform-workflows dari A1. `main` adalah branch yang diasumsikan verifier; jangan ganti tanpa review platform.
@@ -22,13 +138,11 @@ grep -nE '__[A-Z][A-Z0-9_]*__' Dockerfile .env.example docker-compose.yml compos
 
 Expected: tidak ada hasil (grep exit 1 berarti tidak ditemukan). Jangan menjalankan pencarian pada file `.env` asli, private key atau file yang berisi secret. Ulangi untuk file baru di langkah berikutnya. Ini pemeriksaan marker, bukan pengganti validasi schema atau test.
 
-## Jalur A Server siap
-
 ### A1 Prasyarat dan identitas project
 
 **Lokasi:** root repository aplikasi sendiri. Command workstation menggunakan Bash (Linux, macOS atau WSL), bukan path komputer tertentu. Command server menggunakan Bash melalui SSH dengan hak root yang disetujui; gunakan `sudo` sesuai kebijakan host. GitHub CLI sudah login, Git dan Python 3 tersedia; Ansible hanya di control node. Gunakan shell lain dengan adaptasi sintaks.
 
-Siapkan GitHub repository dengan main, registry Docker Hub, izin attestation yang dibutuhkan, server yang telah lulus [Server Setup Guide](../server-setup.md), domain production dan akses operator infra. Lindungi workflow, environment, credentials dan main. Contoh hanya untuk project/operator dalam satu trust boundary; jangan memberikan shared GitHub App key kepada tenant yang tidak dipercaya.
+Siapkan GitHub repository dengan main, registry Docker Hub, izin attestation yang dibutuhkan, server yang telah lulus [panduan setup server](DEPLOYMENT.md), domain production dan akses operator infra. Lindungi workflow, environment, credentials dan main. Contoh hanya untuk project/operator dalam satu trust boundary; jangan memberikan shared GitHub App key kepada tenant yang tidak dipercaya.
 
 Isi lembar identitas berikut sebelum membuat file. Simpan nilai non-secret sebagai catatan kerja pribadi agar setiap langkah memakai nilai yang sama. Jangan commit catatan yang berisi credentials.
 
@@ -39,7 +153,7 @@ Isi lembar identitas berikut sebelum membuat file. Simpan nilai non-secret sebag
 | `__REGISTRY_NAMESPACE__`, `__REGISTRY_USERNAME__`, `__IMAGE_NAME__` | Namespace, akun login registry dan nama image aktual; akun login tidak selalu sama dengan namespace. |
 | `__BACKEND_DIR__`, `__FRONTEND_DIR__` | Path relatif terhadap root repo; gunakan `.` bila source ada di root. |
 | `__GO_VERSION__`, `__NODE_VERSION__` | Versi toolchain sesuai source/lockfile dan CI. Untuk Go, pilih patch terbaru: `ci-go` menjalankan `govulncheck` dan gagal bila standard library versi tersebut memiliki kerentanan yang terjangkau. |
-| `__NODE_PACKAGE_MANAGER__`, `__NODE_PACKAGE_MANAGER_VERSION__` | `npm`, `bun`, `pnpm` atau `yarn` (4 atau lebih baru) sesuai lockfile, dan versi exact `X.Y.Z` yang sama dengan lokal/provider. Untuk `npm`, hapus baris versi. Lihat [Package manager Node.js](stack.md#package-manager-nodejs). |
+| `__NODE_PACKAGE_MANAGER__`, `__NODE_PACKAGE_MANAGER_VERSION__` | `npm`, `bun`, `pnpm` atau `yarn` (4 atau lebih baru) sesuai lockfile, dan versi exact `X.Y.Z` yang sama dengan lokal/provider. Untuk `npm`, hapus baris versi. Lihat [Package manager Node.js](#package-manager-nodejs). |
 | `__CONTAINER_PORT__`, `__HEALTH_PATH__` | Port internal (angka) dan path endpoint health yang benar (diawali `/`). |
 | `__CONTAINER_HEALTH_URL__`, `__LOCAL_HEALTH_URL__`, `__STAGING_HEALTH_URL__`, `__PRODUCTION_LOCAL_HEALTH_URL__`, `__PRODUCTION_PUBLIC_HEALTH_URL__` | URL health lengkap: untuk internal/local/staging/production lokal gunakan `http://127.0.0.1:` + port yang sesuai + health path; public gunakan `https://` + domain + health path. |
 | `__APP_SERVICE__`, `__DATA_VOLUME__` | Nama service aplikasi dan named volume di Compose. |
@@ -67,7 +181,7 @@ Hasilnya tag stabil terbaru dan commit SHA-nya. Pakai SHA itu sebagai `__PLATFOR
 
 ### A2 Siapkan file aplikasi
 
-Bagian ini mengajarkan struktur file, bukan mewajibkan nama direktori atau stack. Satu pola yang dipakai sampai production adalah build frontend Node/npm, build backend Go, runtime Alpine dengan SQLite. Source dan tests harus sudah ada. Jika berbeda, pilih bagian yang relevan dari [Penyesuaian stack](stack.md#penyesuaian-stack). Untuk PostgreSQL/Redis, tambahkan disposable Compose smoke dan database adapter yang sesuai; jangan memakai kontrak SQLite.
+Bagian ini mengajarkan struktur file, bukan mewajibkan nama direktori atau stack. Satu pola yang dipakai sampai production adalah build frontend Node/npm, build backend Go, runtime Alpine dengan SQLite. Source dan tests harus sudah ada. Jika berbeda, pilih bagian yang relevan dari [Penyesuaian stack](#penyesuaian-stack). Untuk PostgreSQL/Redis, tambahkan disposable Compose smoke dan database adapter yang sesuai; jangan memakai kontrak SQLite.
 
 #### A2.1 Mendapatkan digest base image
 
@@ -107,6 +221,8 @@ FROM __BASE_IMAGE__:__BASE_TAG__@sha256:__BASE_DIGEST_HEX__ AS build
 ```
 
 Itu hanya bentuk referensi, bukan Dockerfile lengkap. Verifikasi pull exact reference dengan `podman pull __BASE_IMAGE__:__BASE_TAG__@sha256:__BASE_DIGEST_HEX__` atau command `docker pull` yang setara. Setelah pinned, build dan scan; gunakan Dependabot untuk mengusulkan pembaruan digest, bukan melepas pin atau memakai `latest`. Digest dari image aplikasi hasil build CI berbeda dari base digest: release metadata menyediakan image digest deployment otomatis di A4. SHA pin reusable workflow adalah Git commit 40 hex, bukan OCI digest.
+
+`container-build.yaml` hanya membangun `linux/amd64`, jadi image aplikasi dari workflow ini tidak multi-arch walaupun base image-nya index lintas arsitektur.
 
 Referensi resmi: [Docker Buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/), [Podman image inspect](https://docs.podman.io/en/latest/markdown/podman-image-inspect.1.html), [Skopeo inspect](https://github.com/containers/skopeo/blob/main/docs/skopeo-inspect.1.md).
 
@@ -247,9 +363,9 @@ Tunggu startup sehat sebelum curl/inspect. Periksa DB dibuat dan business smoke 
 
 ### A3 Implementasi CI
 
-**File: `.github/workflows/ci.yaml`**. Mulai dengan `policy: ci-only`, `records: false`, dan `force-full: true`. Ini satu caller lengkap untuk contoh utama; nantinya hanya policy dan mappings yang ditambahkan. Ganti registry namespace, image name, versi Go/Node, working directories, port dan health path menggunakan lembar A1. `context: .` dan `dockerfile: Dockerfile` mengikuti layout root template; sesuaikan jika berbeda. Job IDs, `needs`, output/secret mapping, permission, concurrency dan fail-closed gate adalah kontrak caller; jangan ubah sembarangan. `policy: ci-only` mencegah deployment awal. Untuk stack lain gunakan [Penyesuaian stack](stack.md#penyesuaian-stack), bukan menyalin kedua reference apps sekaligus. Nama job yang dipertahankan akan dipakai saat mendaftarkan verifier di A8.
+**File: `.github/workflows/ci.yaml`**. Mulai dengan `policy: ci-only`, `records: false`, dan `force-full: true`. Ini satu caller lengkap untuk contoh utama; nantinya hanya policy dan mappings yang ditambahkan. Ganti registry namespace, image name, versi Go/Node, working directories, port dan health path menggunakan lembar A1. `context: .` dan `dockerfile: Dockerfile` mengikuti layout root template; sesuaikan jika berbeda. Job IDs, `needs`, output/secret mapping, permission, concurrency dan fail-closed gate adalah kontrak caller; jangan ubah sembarangan. `policy: ci-only` mencegah deployment awal. Untuk stack lain gunakan [Penyesuaian stack](#penyesuaian-stack), bukan menyalin kedua reference apps sekaligus. Nama job yang dipertahankan akan dipakai saat mendaftarkan verifier di A8.
 
-Salin [go-node-ci.yaml](../../examples/phase16/go-node-ci.yaml), atau [java-ci.yaml](../../examples/phase16/java-ci.yaml) untuk Java, atau [php-ci.yaml](../../examples/phase16/php-ci.yaml) untuk PHP. Pada semua baris `uses:`, ganti `__PLATFORM_SHA__` dengan SHA dari A1. Untuk package manager selain npm, tambahkan `package-manager` dan `package-manager-version` pada `ci-node.yaml`. Untuk CI yang butuh DB atau cache, tambahkan `smoke-compose-file` pada job `container`.
+Salin [go-node-ci.yaml](../examples/phase16/go-node-ci.yaml), atau [java-ci.yaml](../examples/phase16/java-ci.yaml) untuk Java, atau [php-ci.yaml](../examples/phase16/php-ci.yaml) untuk PHP. Pada semua baris `uses:`, ganti `__PLATFORM_SHA__` dengan SHA dari A1. Untuk package manager selain npm, tambahkan `package-manager` dan `package-manager-version` pada `ci-node.yaml`. Untuk CI yang butuh DB atau cache, tambahkan `smoke-compose-file` pada job `container`.
 
 **File: `.github/dependabot.yaml`**. Contoh cadence weekly dari baseline, bukan kebijakan keamanan final. Gunakan ecosystem yang benar; `__BACKEND_DEPENDABOT_DIR__` dan `__FRONTEND_DEPENDABOT_DIR__` adalah path dari root repo dengan leading slash, misalnya `/` bila package manifest ada di root. `weekly` adalah pilihan jadwal yang harus direview, bukan kewajiban. Docker base digest tetap pinned. Update lewat reviewed PR.
 
@@ -324,7 +440,7 @@ Periksa metadata repository, exact main SHA, run ID/attempt, signer dan digest d
 
 ### A5 Registrasi infrastructure
 
-**Lokasi:** root clone infra milik operator, berbasis [platform-infra](https://github.com/Rizz404/platform-infra). Repo private tidak otomatis tersedia untuk pengguna umum. Gunakan source/runtime/guard yang compatible. Inventory dan registration harus menunjuk host yang benar. Jika host belum siap, buka [Server Setup Guide](../server-setup.md).
+**Lokasi:** root clone infra milik operator, berbasis [platform-infra](https://github.com/Rizz404/platform-infra). Repo private tidak otomatis tersedia untuk pengguna umum. Gunakan source/runtime/guard yang compatible. Inventory dan registration harus menunjuk host yang benar. Jika host belum siap, buka [panduan setup server](DEPLOYMENT.md).
 
 ```bash
 git switch main
@@ -339,7 +455,7 @@ cd_applications:
   - __APP_SLUG__
 ```
 
-Gunakan inventory satu host yang telah diregistrasikan mengikuti Server Setup Guide. Isi `__INVENTORY_FILE__` dan `__HOST_ALIAS__` dari inventory yang benar. Sesuaikan nama aktual dan validation repo, jangan melewati validation bila konvensi baru belum didukung.
+Gunakan inventory satu host yang telah diregistrasikan mengikuti panduan setup server. Isi `__INVENTORY_FILE__` dan `__HOST_ALIAS__` dari inventory yang benar. Sesuaikan nama aktual dan validation repo, jangan melewati validation bila konvensi baru belum didukung.
 
 ```bash
 ansible-playbook -i __INVENTORY_FILE__ playbooks/install-cd.yaml --syntax-check
@@ -404,7 +520,7 @@ docker compose -p __PRODUCTION_PROJECT__ --project-directory __PRODUCTION_DIR__ 
 curl -fsS __PRODUCTION_LOCAL_HEALTH_URL__
 ```
 
-Expected dua isolated healthy runtime, exact verified digest, DB siap dibackup. Ambil baseline DB backup dan uji restore di lab sebelum CD. Atur DNS, reverse proxy, TLS dan business smoke menggunakan Server Setup Guide; staging jangan diekspos publik tanpa authorization. Jangan membuat `active.json` atau `previous.json` sendiri. First shared transaction akan menghasilkan active evidence pertama. Baseline production ini belum membuktikan automatic delivery.
+Expected dua isolated healthy runtime, exact verified digest, DB siap dibackup. Ambil baseline DB backup dan uji restore di lab sebelum CD. Atur DNS, reverse proxy, TLS dan business smoke menggunakan panduan setup server; staging jangan diekspos publik tanpa authorization. Jangan membuat `active.json` atau `previous.json` sendiri. First shared transaction akan menghasilkan active evidence pertama. Baseline production ini belum membuktikan automatic delivery.
 
 ### A7 Trusted config dan SSH keys
 
@@ -652,9 +768,9 @@ Di `.github/workflows/ci.yaml`, ganti seluruh job `delivery` dengan blok berikut
 
 Salin tiga file berikut ke `.github/workflows/`, lalu ganti `__PLATFORM_SHA__` pada semua baris `uses:` dengan SHA dari A1. File ini generic dan tidak menyimpan nama aplikasi, host, digest, atau run ID.
 
-- [deploy-production.yaml](../../examples/phase16/deploy-production.yaml)
-- [rollback-production.yaml](../../examples/phase16/rollback-production.yaml)
-- [sync-deployment-record.yaml](../../examples/phase16/sync-deployment-record.yaml)
+- [deploy-production.yaml](../examples/phase16/deploy-production.yaml)
+- [rollback-production.yaml](../examples/phase16/rollback-production.yaml)
+- [sync-deployment-record.yaml](../examples/phase16/sync-deployment-record.yaml)
 
 Setelah file siap:
 
@@ -703,7 +819,7 @@ Merge jika checks lulus. Setelah merge: full CI, published immutable image, atte
 
 ### A11 Monitoring dan final acceptance
 
-Tambahkan target HTTPS dan metrics bila diperlukan melalui konfigurasi monitoring yang sudah dikelola operator. Gunakan [centralized-monitoring](https://github.com/Rizz404/centralized-monitoring) dan [centralized-monitoring-deployment](https://github.com/Rizz404/centralized-monitoring-deployment) jika akses tersedia. Gunakan network/alias yang sesuai, jangan expose metrics secara publik, validate Prometheus/Alertmanager config sebelum apply. Lihat [Server Setup Guide](../server-setup.md) untuk reverse proxy dan TLS. Jangan membuat stack monitoring baru per app.
+Tambahkan target HTTPS dan metrics bila diperlukan melalui konfigurasi monitoring yang sudah dikelola operator. Gunakan [centralized-monitoring](https://github.com/Rizz404/centralized-monitoring) dan [centralized-monitoring-deployment](https://github.com/Rizz404/centralized-monitoring-deployment) jika akses tersedia. Gunakan network/alias yang sesuai, jangan expose metrics secara publik, validate Prometheus/Alertmanager config sebelum apply. Lihat [panduan setup server](DEPLOYMENT.md) untuk reverse proxy dan TLS. Jangan membuat stack monitoring baru per app.
 
 **Server / root:**
 
@@ -777,7 +893,7 @@ Normal developer flow: feature branch, commit Conventional Commits, PR, checks, 
 | Sync record production (tanpa redeploy) | `gh workflow run sync-deployment-record.yaml --ref main -f target=production` |
 | Rollback production (operator-approved) | `gh workflow run rollback-production.yaml --ref main` |
 
-**Mengaktifkan lewati CI untuk perubahan non-app.** Lakukan setelah onboarding stabil. Contoh caller sudah memuat job dan kondisi yang diperlukan; yang diubah hanya `force-full: false` dan `non-app-paths`. Aturan lengkap ada di [Non-app changes](../../README.md#non-app-changes).
+**Mengaktifkan lewati CI untuk perubahan non-app.** Lakukan setelah onboarding stabil. Contoh caller sudah memuat job dan kondisi yang diperlukan; yang diubah hanya `force-full: false` dan `non-app-paths`. Aturan lengkap ada di [Perubahan non-app](ARCHITECTURE.md#perubahan-non-app).
 
 1. Isi `non-app-paths` hanya dengan file yang terbukti tidak dibaca COPY/`.dockerignore`, `go:embed`, import, script build, test, lint, code generation, dan deploy. Periksa `git ls-tree -r origin/main`, bukan hanya `*.md`. Untuk Tailwind v4, bandingkan CSS hasil build dengan dan tanpa file tersebut.
 2. Repo tanpa delivery wajib mengisi `baseline-job` dengan job yang hanya sukses bila commit sudah tervalidasi.
@@ -787,4 +903,140 @@ Pembatalan: `force-full: true`, atau revert PR-nya.
 
 **Update Dependabot.** Merge satu per satu setelah checks hijau dan tunggu delivery selesai, karena release ditolak bila main berubah di tengah proses.
 
-Rollback hanya previous verified release yang schema-compatible, tidak restore DB otomatis. Jika pending transaction, timeout mutation atau schema berubah, hentikan dan reconcile evidence. Jangan edit digest, state, record manual, bypass checks, hapus volume atau global prune. Record failure dengan runtime sehat ditangani sync, bukan rebuild. Lihat [Operational Recovery](../../README.md#operational-recovery) untuk pemulihan. Upgrade seluruh related caller pins secara konsisten, pilot dan regression dahulu.
+Rollback hanya previous verified release yang schema-compatible, tidak restore DB otomatis. Jika pending transaction, timeout mutation atau schema berubah, hentikan dan reconcile evidence. Jangan edit digest, state, record manual, bypass checks, hapus volume atau global prune. Record failure dengan runtime sehat ditangani sync, bukan rebuild. Lihat [Pemulihan](OPERATIONS.md#pemulihan). Upgrade seluruh related caller pins secara konsisten, pilot dan regression dahulu.
+
+## Jalur B PaaS
+
+Ganti `__PLATFORM_SHA__` dengan SHA rilis stabil terbaru, lihat [A1](#a1-prasyarat-dan-identitas-project). Input Node.js dijelaskan di [Package manager Node.js](#package-manager-nodejs).
+
+Gunakan shared CI yang sama sesuai stack; deployment authority adalah provider native atau custom workflow, bukan kedua-duanya. Template di bawah memakai pola frontend non-container bila target tidak membutuhkan OCI image. Provider-specific deployment belum diuji end-to-end pada baseline. Verifikasi feature dan entitlement provider sebelum production.
+
+### B1 CI tanpa container
+
+**Root repo aplikasi frontend:** gunakan branch dan ruleset dari [A1/A4](#jalur-a-server-siap), tetapi buat hanya caller berikut untuk Node.js. Asumsi root package.json, lockfile package manager yang dipilih, scripts lint/test/build dan `__NODE_VERSION__` yang dipilih sesuai source/provider. Jika frontend berada di subdirectory, sesuaikan working-directory. Jangan gunakan Dockerfile/OCI credentials/shared SSH untuk frontend non-container. Untuk Go/Java sesuaikan language job dan aggregate dependencies.
+
+```yaml
+name: Continuous Integration
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  frontend:
+    name: Frontend
+    uses: Rizz404/platform-workflows/.github/workflows/ci-node.yaml@__PLATFORM_SHA__
+    with:
+      node-version: '__NODE_VERSION__'
+      package-manager: __NODE_PACKAGE_MANAGER__
+      package-manager-version: '__NODE_PACKAGE_MANAGER_VERSION__'
+      working-directory: .
+      run-lint: true
+      run-tests: true
+  security:
+    name: Source Security
+    uses: Rizz404/platform-workflows/.github/workflows/source-security.yaml@__PLATFORM_SHA__
+  test:
+    name: Build and Test
+    needs: [frontend, security]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Verify required checks
+        env:
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          SECURITY_RESULT: ${{ needs.security.result }}
+        run: |
+          test "$FRONTEND_RESULT" = success
+          test "$SECURITY_RESULT" = success
+```
+
+Set `Build and Test` sebagai required check dari run aktual, main protected dan strict up-to-date. Gunakan Dependabot ecosystem yang relevan saja. Commit/PR sesuai A4; jangan merge jika existing provider auto-promote belum di-hold/gated. Expected CI main/PR lulus; provider build adalah artifact terpisah, samakan runtime, lockfile dan build contract. Tidak perlu `platform-infra` atau Docker Hub.
+
+### B2 Native deployment Vercel
+
+1. Pada project Vercel terisolasi, hubungkan repository, atur production branch main, root/build/install/runtime sesuai source. Pisahkan preview dan production secrets.
+2. Periksa apakah Deployment Checks tersedia pada plan/project. Atur GitHub-backed check `Build and Test` dari exact main commit, bukan status Vercel itu sendiri. Jika fitur tidak ada, pilih B3 atau manual staged promotion. Branch protection PR saja tidak menahan provider production promotion.
+3. Uji PR preview, main sukses, main check gagal/cancelled/hilang, dan provider build gagal. Domain production hanya berpindah pada candidate ready dan check exact commit lulus. Negative test hanya di project lab, jangan merge broken code pada live site.
+4. Setelah pilot lulus, terapkan ke project production; satu deployment authority. Verifikasi deployment SHA, public URL dan business/API integration. Uji rollback provider ke deployment compatible sebelumnya; bukan rollback DB.
+
+Dokumentasi provider: [Git integration](https://vercel.com/docs/git/vercel-for-github), [Deployment Checks](https://vercel.com/docs/deployment-checks), [rollback](https://vercel.com/docs/deployments/rollback-production). Feature/entitlement dan dashboard live belum diperiksa ulang pada revisi ini.
+
+### B3 Custom provider deployment
+
+Gunakan hanya jika native gate tidak cukup. Buat job deploy setelah aggregate main success, environment production main-only, scoped token, serialisasi deployment, exact revision, candidate verification, stale protection dan recovery. Nonaktifkan native auto-deploy pada scope yang dikelola custom setelah pilot aman. Untuk Vercel, pin CLI dan lockfile; review `vercel.json` git deployment configuration serta credential `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, `VERCEL_TOKEN` di environment. Prebuilt tidak selalu kompatibel dengan framework yang mengandalkan build-time provider vars.
+
+Urutan ilustratif di runner Bash setelah npm ci dan gate (bukan adapter lengkap yang siap production):
+
+```bash
+npx --no-install vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+npx --no-install vercel build --prod --token="$VERCEL_TOKEN"
+npx --no-install vercel deploy --prebuilt --prod --skip-domain --token="$VERCEL_TOKEN" > deployment-url.txt
+```
+
+Verifikasi exact project/candidate/commit, READY, authenticated smoke dan current main sebelum promote. Jangan mematikan deployment protection untuk smoke. Setelah semua checks:
+
+```bash
+npx --no-install vercel promote "$(cat deployment-url.txt)" --token="$VERCEL_TOKEN"
+```
+
+Verifikasi public URL, deployment ID dan recovery path. Timeout perlu status reconciliation, bukan retry otomatis. Untuk Railway/Render/Fly.io, review artifact format, trigger, migration, credentials, health, same-artifact promotion dan rollback sesuai provider. Jangan memalsukan OCI deployment records untuk non-OCI provider. Referensi [CLI build](https://vercel.com/docs/cli/build), [CLI deployment](https://vercel.com/docs/cli/deploying-from-cli), [promotion](https://vercel.com/docs/cli/promote). Belum ada generic provider adapter dalam stable library.
+
+## CI tanpa deployment
+
+Gunakan [A3](#a3-implementasi-ci) untuk OCI release dengan policy `ci-only` dan `records: false`; berhenti setelah [A4](#a4-pr-pertama-dan-image-release) lulus (bootstrap operator tidak diperlukan). Jika tidak membutuhkan OCI, gunakan [B1](#b1-ci-tanpa-container) tanpa deployment provider. Library, CLI, mobile app dan static artifact tidak harus menggunakan Docker. Untuk container build-only tanpa publication/attestation, gunakan kontrak [container-build.yaml](../.github/workflows/container-build.yaml) yang sesuai; jangan berpura-pura memiliki release metadata. Reference CI-only: [platform-serverless-lab](https://github.com/Rizz404/platform-serverless-lab) (akses sesuai repository).
+
+Self-hosted runner hanya untuk repository private; jangan pakai pada repository public karena pull request bisa menjalankan kode apa pun di mesin tersebut. Saat ini hanya [source-security.yaml](../.github/workflows/source-security.yaml) yang menerima input `runner` (default `ubuntu-24.04`); job lokal memakai `runs-on` sendiri.
+
+Expected protected PR/main validation, artifact bila perlu, tidak ada deploy credential atau accidental production trigger. Tidak perlu infra, SSH, records, DB adapter. Tambahkan deployment path kemudian jika dibutuhkan.
+
+## Penyesuaian stack dan package manager
+
+### Package manager Node.js
+
+`ci-node.yaml` memilih toolchain melalui input `package-manager` (default `npm`) dan `package-manager-version`. Versi wajib exact `X.Y.Z` (bukan range atau `latest`) dan wajib diisi kecuali untuk npm. Node.js selalu dipasang karena script lint/test/build berjalan di Node.
+
+| `package-manager` | Lockfile wajib | Install | Audit | Dependabot ecosystem |
+|---|---|---|---|---|
+| `npm` | `package-lock.json` | `npm ci` | `npm audit --audit-level=high` | `npm` |
+| `bun` | `bun.lock` (`bun.lockb` ditolak) | `bun install --frozen-lockfile` | `bun audit --audit-level=high` | `bun` |
+| `pnpm` | `pnpm-lock.yaml` | `pnpm install --frozen-lockfile` | `pnpm audit --audit-level high` | `npm` |
+| `yarn` (4+) | `yarn.lock` | `yarn install --immutable` | `yarn npm audit --all --recursive --severity high` | `npm` |
+
+Aplikasi wajib mendefinisikan script `lint` (bila `run-lint: true`), `test` (bila `run-tests: true`) dan `build`; workflow memanggil `<package-manager> run <script>`. Yarn Classic (1.x) tidak didukung. Untuk Yarn, `nodeLinker: node-modules` di `.yarnrc.yml` adalah pola yang diuji regression; Plug'n'Play belum diuji di CI. Dependency graph GitHub belum membaca `bun.lock`, sehingga Dependabot alerts tidak melihat dependency transitif Bun; gate keamanan tetap `bun audit` dan Trivy di `source-security`. Status Dependabot untuk ecosystem lain belum diperiksa ulang pada revisi ini.
+
+Dockerfile [A2](#a22-dockerfile-dan-konfigurasi-build) memakai `npm ci`. Bila onboarding server memakai package manager lain, ganti juga install/build di stage frontend Dockerfile dengan command frozen yang sama.
+
+### Penyesuaian stack
+
+Gunakan satu caller utama [A3](#a3-implementasi-ci) dan sesuaikan language jobs, `needs`, condition, aggregate results, exact required-job names, image build/health dan database contract. Jangan mengharuskan semua stack punya 12 atau 16 file. Template bukan pengganti test contract aplikasi.
+
+| Kebutuhan | Referensi langsung | Penyesuaian |
+|---|---|---|
+| Go saja | [ci-go.yaml](../.github/workflows/ci-go.yaml) | Hapus frontend job dan seluruh referensinya, sesuaikan Dockerfile |
+| Node saja | [ci-node.yaml](../.github/workflows/ci-node.yaml) | `package-manager` dan versinya (lihat [Package manager Node.js](#package-manager-nodejs)), working dir, tests, build |
+| Java | [ci-java.yaml](../.github/workflows/ci-java.yaml) | Java/Maven version dan Maven-aware source scan |
+| PHP/Laravel | [ci-php.yaml](../.github/workflows/ci-php.yaml), contoh [php-ci.yaml](../examples/phase16/php-ci.yaml) | `composer.lock` wajib; script Composer `lint` dan `test` (atau matikan lewat `run-lint`/`run-tests`); `node-version` bila test butuh manifest Vite; `composer audit` juga gagal pada package yang sudah abandoned; health `/up`. Jalur server hanya SQLite atau tanpa database: migration Laravel di PostgreSQL belum didukung executor |
+| DB/cache external | [compose.ci-smoke.yaml](https://github.com/Rizz404/portfolio-api/blob/a6335d031448707fcf7a2eec6778206cdb35eee2/compose.ci-smoke.yaml) | Disposable CI DB/cache, dummy credentials, `APP_IMAGE`, `pull_policy: never`, health dependency; gunakan reusable input smoke-compose-file sesuai kontrak |
+| PostgreSQL/Flyway | [Portfolio deployment files](https://github.com/Rizz404/portfolio-api/tree/a6335d031448707fcf7a2eec6778206cdb35eee2) | `database: postgresql-flyway`, `database_service`, `dependency_services`, isolated DB, backup/schema gate; Flyway fingerprint bukan structural diff |
+| PostgreSQL/goose | [inventory-api](https://github.com/Rizz404/inventory-api) | `database: postgresql-goose`, `database_service`, `dependency_services`, isolated DB, backup/schema gate |
+| Tanpa database | [inventory-web](https://github.com/Rizz404/inventory-web) | `database: stateless`, hapus field SQLite, volume dan env DB |
+| Internal metrics | [compose.monitoring.yaml](https://github.com/Rizz404/portfolio-api/blob/a6335d031448707fcf7a2eec6778206cdb35eee2/compose.monitoring.yaml) | Network/alias sesuai actual monitoring; overlay optional |
+| Dependency review | [dependency-review.yaml](https://github.com/Rizz404/portfolio-api/blob/a6335d031448707fcf7a2eec6778206cdb35eee2/.github/workflows/dependency-review.yaml) | Cek entitlement dan dependency graph, bukan pengganti scan |
+
+`compose.release.yaml` dibuat executor, bukan file template developer. `compose.identity.yaml` pada LRC khusus storage migration existing, bukan kewajiban app baru. Perubahan Compose di Git tidak otomatis disalin ke host pada image deploy; perubahan runtime contract memerlukan operator review, lifecycle lock, backup, effective config comparison dan target update. Jangan menyalin ports/networks/volumes/secrets/reference app identity. Untuk bahasa/database yang belum tersedia, buat reusable module/adapter dengan regression tests sebelum full CD; mulai CI-only bila perlu.
+
+## Pemecahan masalah
+
+| Gejala | Penyebab dan tindakan |
+|---|---|
+| Run hijau tetapi ada warning `skipped` | Layanan pihak ketiga tidak terjangkau sehingga audit atau scan tidak berjalan. Jalankan ulang. Lihat [gangguan layanan pihak ketiga](ARCHITECTURE.md#gangguan-layanan-pihak-ketiga) |
+| `package-manager-version must be an exact version` | Isi versi `X.Y.Z` untuk Bun, pnpm, atau Yarn |
+| `required job not successful: <nama>` | Nama di `CD_REQUIRED_JOBS` tidak sama persis dengan nama job di run `main` |
+| `superseded release` | `main` sudah bergerak. Rilis dari run terbaru |
+| `CD_KNOWN_HOSTS does not contain the deployment host` | Entri harus memakai `CD_HOST` (format `[host]:port` bila port bukan 22) |
+| Job plan selalu menjalankan semuanya | Beri `actions: read`, periksa `non-app-paths`, dan baca pesan `Could not prove` di log |
+| Record PR gagal tetapi runtime sehat | Jalankan sync record, lihat [pemulihan](OPERATIONS.md#pemulihan) |

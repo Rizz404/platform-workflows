@@ -1,19 +1,21 @@
-# Setup server untuk shared CI/CD
+# Deployment: setup server untuk shared CI/CD
 
 Untuk agent: selesaikan dulu [Implementing CI/CD From This Repository](../README.md#implementing-cicd-from-this-repository). Jangan mengubah apa pun sebelum pemilik menyetujui rencana.
 
-Dokumen ini menyiapkan host Linux baru atau existing agar dapat menjadi target deployment platform yang sudah kita bangun. Tidak perlu Plesk. Setelah setup, gunakan [Onboarding server](onboarding/server.md) untuk setiap aplikasi. Ini bukan tutorial membangun ulang platform atau memasang semua tools pada setiap host.
+Dokumen ini menyiapkan host Linux baru atau existing agar dapat menjadi target deployment platform yang sudah kita bangun. Tidak perlu Plesk. Setelah setup, gunakan [Onboarding server](GUIDE.md#jalur-a-server-siap) untuk setiap aplikasi. Ini bukan tutorial membangun ulang platform atau memasang semua tools pada setiap host.
 
 **Status:** kontrak installer dan executor berasal dari source referensi implementasi serta acceptance satu host AlmaLinux existing. Instalasi pada host kedua Ubuntu/Debian/AlmaLinux/Rocky belum dijalankan end-to-end. Command paket dipertahankan dari panduan sebelumnya; periksa dokumentasi resmi dan versi saat digunakan. Nama host, IP, port, operator, app slug dan domain di bawah adalah contoh; ganti dengan nilai aktual. Jangan jalankan di server existing tanpa audit. Seluruh perintah CLI satu baris; isi file dan script boleh multiline.
+
+Rilis repository ini sendiri hanya berupa tag Git `vMAJOR.MINOR.PATCH`; tidak ada service yang di-deploy dari sini. Cara caller memilih versi ada di [GUIDE.md](GUIDE.md#versi-platform). Langkah rilis aplikasi dan rollback ada di [GUIDE.md](GUIDE.md) dan [OPERATIONS.md](OPERATIONS.md).
 
 ## 1. Kapan memakai dokumen ini?
 
 | Kondisi | Tindakan |
 |---|---|
-| Host sudah memiliki shared executor, permissions dan acceptance | Langsung [Onboarding server](onboarding/server.md) |
+| Host sudah memiliki shared executor, permissions dan acceptance | Langsung [Onboarding server](GUIDE.md#jalur-a-server-siap) |
 | Host Linux belum mempunyai shared infrastructure | Ikuti dokumen ini |
-| PaaS (Vercel, dll.) | [Onboarding PaaS](onboarding/paas.md); tidak perlu host ini |
-| CI-only | [Onboarding CI-only](onboarding/ci-only.md); tidak perlu host ini |
+| PaaS (Vercel, dll.) | [Onboarding PaaS](GUIDE.md#jalur-b-paas); tidak perlu host ini |
+| CI-only | [Onboarding CI-only](GUIDE.md#ci-tanpa-deployment); tidak perlu host ini |
 | Host rootless Podman, Kubernetes, Windows atau non-container | Perlu adapter lain; jangan menganggap installer ini kompatibel |
 
 Plesk hanyalah control panel/reverse proxy yang dipakai salah satu host. Runtime saat ini menggunakan rootful Docker Engine dengan Compose plugin, SSH, Python stdlib, local state, root-owned config, dan sudo exact argv. Local dev menggunakan rootless Podman; jangan mengganti `docker` menjadi `podman` pada executor secara mekanis. Staging dan production **untuk satu aplikasi** berada pada host sama, karena promotion membaca staged evidence dan lock lokal. Aplikasi berbeda boleh berada di host berbeda setelah host acceptance, dengan slug unik dan registration per host.
@@ -71,7 +73,7 @@ Nama inventory/registration baru di atas adalah **usulan konvensi file**, bukan 
 | Komponen | Kebutuhan |
 |---|---|
 | OS | Linux maintained; contoh Ubuntu 24.04 LTS, Debian 13, AlmaLinux 9, Rocky Linux 9 |
-| Arsitektur | Image harus tersedia untuk CPU host (amd64/arm64); jangan asumsi image amd64 otomatis bekerja pada arm64 |
+| Arsitektur | amd64. `container-build.yaml` hanya membangun `linux/amd64`, jadi host arm64 tidak bisa memakai image dari workflow ini |
 | OS privileges | Operator SSH key dan sudo/root yang disetujui; automation account berbeda |
 | Container | Docker rootful, Compose plugin mendukung `config --format json`, `up --wait`, `--wait-timeout`, `--pull never`, `--no-build`, `--no-deps` |
 | Python | `/usr/bin/python3` + `sqlite3`, `fcntl`, stdlib; baseline executor teruji Python 3.9; Ansible managed-node Python minimum bergantung versi core |
@@ -436,7 +438,7 @@ Rerun installer yang sama (di WSL, tanpa deployment aktif) dan pastikan idempote
 
 ## 8. Layout aplikasi, bootstrap baseline, dan first deployment
 
-Bagian ini menjembatani setup host ke onboarding server; lihat [Onboarding server](onboarding/server.md) A5–A10 untuk lengkapnya. Greenfield bootstrap adalah pekerjaan operator yang belum terotomasi penuh. Jangan mengarang `active.json` atau `previous.json`. Transaksi pertama membutuhkan satu service running healthy, digest yang dapat diidentifikasi, Compose config dan env tepercaya, serta database yang siap dibackup. First transaction dapat membuat evidence sequence pertama tanpa prior evidence; rollback ke previous verified release tersedia setelah release berbeda berikutnya.
+Bagian ini menjembatani setup host ke onboarding server; lihat [Onboarding server](GUIDE.md#jalur-a-server-siap) A5–A10 untuk lengkapnya. Greenfield bootstrap adalah pekerjaan operator yang belum terotomasi penuh. Jangan mengarang `active.json` atau `previous.json`. Transaksi pertama membutuhkan satu service running healthy, digest yang dapat diidentifikasi, Compose config dan env tepercaya, serta database yang siap dibackup. First transaction dapat membuat evidence sequence pertama tanpa prior evidence; rollback ke previous verified release tersedia setelah release berbeda berikutnya.
 
 ### 8.1 Tentukan layout
 
@@ -568,7 +570,7 @@ Public key placeholders harus diganti, key files per env berbeda. Root ownership
 
 ### 8.5 Handoff ke onboarding server
 
-Ikuti [Onboarding server](onboarding/server.md) A7–A10: host variables CD_HOST/CD_PORT, verified known_hosts, secrets env-specific, verifier policy actual job names, base record manifests, manual staging/production pilot, second distinct release untuk rollback target, lab negative/recovery/restore, kemudian automatic. Tidak perlu menjalankan ulang setup server ketika menambah app; cukup update full registration list host dan reinstall reviewed installer jika diperlukan. Untuk app existing yang migrate antar host, lakukan cutover state/DB/sequence/credentials/monitoring terencana; jangan menduplikasi app/env record atau memulai sequence dari 0 tanpa reconciliation.
+Ikuti [Onboarding server](GUIDE.md#jalur-a-server-siap) A7–A10: host variables CD_HOST/CD_PORT, verified known_hosts, secrets env-specific, verifier policy actual job names, base record manifests, manual staging/production pilot, second distinct release untuk rollback target, lab negative/recovery/restore, kemudian automatic. Tidak perlu menjalankan ulang setup server ketika menambah app; cukup update full registration list host dan reinstall reviewed installer jika diperlukan. Untuk app existing yang migrate antar host, lakukan cutover state/DB/sequence/credentials/monitoring terencana; jangan menduplikasi app/env record atau memulai sequence dari 0 tanpa reconciliation.
 
 ## 9. Reverse proxy, DNS dan HTTPS
 
@@ -661,11 +663,3 @@ Setelah apply, periksa Prometheus pada host monitoring. Nilai probe harus 1 dan 
 | Isolation | Check host lama dan records app lain | Tidak ada scope/port/record yang tertimpa |
 
 Host install acceptance terpisah dari app/CD acceptance. Wrong-scope test dilakukan pada target lab dengan JSON valid dan scoped key, bukan arbitrary root execution. Gunakan test script existing `test_entry.py`, `test_transaction.py`, serta prosedur isolated recovery labs; jangan mengirim crafted fake release ke production. Status sebelum first successful deploy memang tidak memiliki `active.json`; ini bukan alasan membuat evidence palsu. Test rejection juga harus membuktikan jalur normal key bekerja setelah bootstrap. Simpan bukti tanggal, host alias, reviewed infra revision, version/architecture, run IDs, exact digest/revision/sequence, backup pointer dan monitoring, tanpa token/secret. Mark PASS hanya yang benar-benar diuji; tandai N/A atau pending dengan alasan.
-
-## 12. Maintenance dan recovery
-
-- Patch OS/Docker/Compose secara terencana, review release compatibility, ambil backup off-host, dan uji restart/reboot pada lab atau maintenance window. Jangan global prune, jangan hapus DB/volume, jangan restart semua containers untuk satu update. Audit disk, image retention dan backup retention secara scoped; pertahankan previous verified images/evidence. Backup memuat env/credentials, enkripsi dan akses minimum; checksum bukan pengganti restore rehearsal.
-- Rotasi operator key, per-app/env SSH key, registry pull credential, provider credentials. Tambahkan key baru dengan scope yang sama, uji sebelum revoke lama; update verified known_hosts bila ada host key rotation yang sah. Jangan trust host key berubah tanpa konfirmasi out-of-band.
-- Upgrade executor hanya dari reviewed `platform-infra` revision melalui `install-cd.yaml` dengan registration lengkap host tersebut, test compatibility caller lama, no active/pending transaction, backup kode/permission dan state sebelum perubahan. Jangan menyalin `entry.py` baru saja tanpa module yang cocok. Workflow pin tidak membekukan server runtime. Jangan memasang executor sebelum platform-infra PR #107 (`1feae8e`) pada host yang staging-nya dimatikan otomatis: versi lama menolak release baru bila staging mati.
-- Jika deployment gagal, periksa runner failed steps, `last-error.log`, pending marker, actual container/health, schema dan backup. Jangan edit pending/active manually untuk memaksa retry. Jika record gagal tetapi runtime sehat, gunakan `sync-deployment-record.yaml` (no redeploy). Rollback application hanya ketika previous evidence dan schema compatibility lulus; DB restore tetap operator-controlled.
-- Jika host hilang, restore backup melalui runbook, provision replacement host, reconcile actual evidence dan record sequence sebelum enable delivery. Baseline bukan HA atau automated disaster recovery. Jangan copy private keys dari GitHub ke host. Perubahan hostname/host key/port harus diperbarui pada environment app yang terdampak, bukan semua repo.
