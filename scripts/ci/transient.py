@@ -29,6 +29,9 @@ NETWORK = re.compile(
             r"i/o timeout|context deadline exceeded|Client\.Timeout|timeout exceeded|request canceled",
             r"TLS handshake timeout",
             r"no such host",
+            # .NET on Linux words DNS failures and request timeouts differently.
+            r"Name or service not known|Temporary failure in name resolution|Resource temporarily unavailable \([\w.-]+:\d+\)",
+            r"has timed out after \d+ ?ms|timed out because no data was received",
             r"connection (refused|reset|timed out)",
             r"socket hang up",
             r"network (timeout|error)",

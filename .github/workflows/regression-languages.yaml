@@ -73,7 +73,7 @@ jobs:
           output: trivy-lockfiles.json
       - name: Assert every lockfile was parsed
         run: |
-          for entry in bun.lock:ms pnpm-lock.yaml:ms yarn.lock:ms composer.lock:psr/log; do
+          for entry in bun.lock:ms pnpm-lock.yaml:ms yarn.lock:ms composer.lock:psr/log packages.lock.json:xunit; do
             lockfile=${entry%%:*}
             jq -e --arg lockfile "$lockfile" --arg package "${entry#*:}" '[.Results[]? | select(.Target | endswith($lockfile)) | .Packages[]? | select(.Name == $package)] | length > 0' trivy-lockfiles.json >/dev/null \
               || { echo "Trivy found no packages in $lockfile" >&2; exit 1; }
@@ -102,3 +102,47 @@ jobs:
       go-version: "1.27.5"
       working-directory: tests/fixtures/go-service
       race: true
+
+  dotnet:
+    name: Dotnet Regression
+    uses: ./.github/workflows/ci-dotnet.yaml
+    with:
+      dotnet-version: "10.0.405"
+      working-directory: tests/fixtures/dotnet-app
+      solution: DotnetApp.slnx
+
+  dotnet-sql-server:
+    name: Dotnet SQL Server Regression
+    uses: ./.github/workflows/ci-dotnet.yaml
+    with:
+      dotnet-version: "10.0.405"
+      working-directory: tests/fixtures/dotnet-app
+      solution: DotnetSql.slnx
+      sql-server-env: LAB_TEST_SQL
+
+  # "dotnet list package --vulnerable" exits 0 with findings, so prove they still fail the job.
+  dotnet-audit:
+    name: Dotnet Audit Regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Audit a project with a known vulnerable package
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/vulnerable"
+          mkdir -p "$work"
+          cd "$work"
+          # The runner image also has newer SDKs; audit with the one the fixtures use.
+          dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
+          dotnet new console --name Vulnerable --output Vulnerable
+          dotnet add Vulnerable package Newtonsoft.Json --version 12.0.1
+          code=0
+          python3 "$GITHUB_WORKSPACE/scripts/ci/dotnet.py" audit Vulnerable/Vulnerable.csproj > audit.log || code=$?
+          cat audit.log
+          test "$code" = 1
+          grep -q "Newtonsoft.Json 12.0.1 Severity: High" audit.log

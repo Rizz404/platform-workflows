@@ -2,7 +2,7 @@
 import json, os, re, subprocess, sys
 
 # Dependency manifests and lockfiles of every supported ecosystem, matched on the file name.
-DEPENDENCY_FILES=re.compile(r'(package(-lock)?\.json|bun\.lockb?|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|\.yarnrc\.yml|\.npmrc|go\.(mod|sum|work(\.sum)?)|pom\.xml|(build|settings)\.gradle(\.kts)?|gradle\.(lockfile|properties)|composer\.(json|lock)|pyproject\.toml|(uv|poetry|Pipfile)\.lock|Pipfile|requirements[^/]*\.txt|pubspec\.(yaml|lock)|.*\.(cs|fs|vb)proj|packages\.lock\.json|Directory\.(Packages|Build)\.props|global\.json)',re.IGNORECASE)
+DEPENDENCY_FILES=re.compile(r'(package(-lock)?\.json|bun\.lockb?|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|\.yarnrc\.yml|\.npmrc|go\.(mod|sum|work(\.sum)?)|pom\.xml|(build|settings)\.gradle(\.kts)?|gradle\.(lockfile|properties)|composer\.(json|lock)|pyproject\.toml|(uv|poetry|Pipfile)\.lock|Pipfile|requirements[^/]*\.txt|pubspec\.(yaml|lock)|.*\.(cs|fs|vb)proj|.*\.slnx?|packages\.(config|lock\.json)|Directory\.(Packages|Build)\.props|Directory\.Build\.targets|global\.json|dotnet-tools\.json|nuget\.config)',re.IGNORECASE)
 # Always part of the application, whatever the caller's non-app-paths say.
 ALWAYS_APP=re.compile(r'\.github/workflows/.*|(.*/)?(Dockerfile[^/]*|[^/]*\.Dockerfile|\.dockerignore|\.gitignore|\.gitattributes|(docker-)?compose[^/]*\.ya?ml)',re.IGNORECASE)
 FILE_MODES=('100644','100755')
